@@ -1,0 +1,5 @@
+=== DOMAINS ===
+{domains}
+
+=== PRINCIPLES ===
+{principles}

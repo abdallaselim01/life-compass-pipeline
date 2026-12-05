@@ -1,0 +1,57 @@
+# Allowlist: ignore everything, then re-include only the source files.
+# Anything new (data, logs, backups, sessions, keys, .env, environments, exports) stays untracked unless it is added here on purpose.
+*
+
+!.gitignore
+!.gitattributes
+!LICENSE
+!README.md
+!.env.example
+!config.toml
+!pytest.ini
+!requirements.txt
+!start_listener.bat
+!start_listener_silent.vbs
+
+!.github/
+!.github/**
+
+!docs/
+!docs/README.md
+!docs/architecture.md
+!docs/setup.md
+!docs/configuration.md
+!docs/CUSTOMIZE.md
+
+!prompts/
+!prompts/**
+
+!scripts/
+!scripts/**
+
+!src/
+!src/**
+
+!tests/
+!tests/**
+
+!windows_config/
+!windows_config/**
+
+# Python caches inside the allowed folders never get committed
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Even inside the allowed folders these never get committed
+*.db
+*.log
+*.mp3
+*.m4a
+*.apkg
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+windows_config/acl_backup_env_*.txt

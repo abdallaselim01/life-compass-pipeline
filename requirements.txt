@@ -1,0 +1,10 @@
+# These pins are the floor. Newer releases of the same line are tried and switched on by themselves in vendor_deps/ (src/lifecompass/deps_update.py).
+yt-dlp>=2026.11.23   # the system keeps a newer copy in vendor/ by itself (src/lifecompass/ytdlp_update.py)
+google-genai==3.7.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+requests==2.34.2
+imageio-ffmpeg==0.8.2
+
+# tests only
+pytest>=9.2.0
