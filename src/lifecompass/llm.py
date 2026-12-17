@@ -27,7 +27,7 @@ import time
 import traceback
 import threading
 import typing
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
@@ -36,7 +36,9 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
-from . import modelchain, tunables
+from . import modelchain, netopts, tunables
+from . import keys as gemini_keys
+from . import runstate
 from .logging_setup import get_logger
 from .runlog import detail as _detail, block as _block
 
@@ -63,6 +65,15 @@ class StageSkippedError(RuntimeError):
     supplementary work for retry (pending_retries stage "supplementary": image-to-principle matching, standalone
     image captions).
     """
+
+    # True when the failure was a reply the model cut at its output-token limit (finish_reason MAX_TOKENS): the extract stage reads it to
+    # step down its thinking level (principle_extractor.extract_principles). Set by generate_json; False for every other failure.
+    token_cut = False
+
+
+class ReplyCutByTokenLimit(RuntimeError):
+    """The model stopped because it used all of its output-token limit (finish_reason MAX_TOKENS), thinking included, so the reply is
+    unfinished. Raised by _require_complete; the message is the same text as before this class existed."""
 
 
 def _get_models(context: str | None = None) -> list[str]:
@@ -101,7 +112,8 @@ def _only_family_for_stage(models: list, context: str | None) -> list:
     here, the one place every model list passes through. When nothing of the family is left the list is empty and the caller raises
     StageSkippedError (_require_models), so the video is queued and tried again, never run on another model."""
     stage = _stage_name(context)
-    if not stage or stage not in tunables.get_words("models", "only_family_for"):
+    only = tunables.get_words("models", "only_family_for")
+    if "all" not in only and (not stage or stage not in only):
         return models
     kept = modelchain.family_only(models)
     if len(kept) != len(models):
@@ -221,6 +233,15 @@ _GEMINI_STATE_PATH = PROJECT_ROOT / "data" / "gemini_exhausted_state.json"
 # blocked for the whole day while the retry queue spent all its attempts without calling anything.
 _EXHAUSTION_RECHECK_SECONDS = tunables.get("waits", "exhaustion_recheck_seconds")   # config.toml [waits]
 
+# 2026-12-08: a model flagged "daily quota used up" is now skipped until the quota really resets, not asked again every
+# _EXHAUSTION_RECHECK_SECONDS. Evidence: Google's docs say the per-day quota resets at midnight Pacific time and that a request
+# failing with a 5xx still counts against it; on 2026-12-08 the dashboard showed 22/20 for gemini-4-hydrogen, matching the 21
+# requests that reached Google (OK, 503 and 429 alike) while the 33 that never reached Google (no connection) were not counted.
+# A flag can be cleared by hand by deleting data/gemini_exhausted_state.json.
+_GEMINI_USAGE_PATH = PROJECT_ROOT / "data" / "gemini_usage_state.json"
+_DAILY_REQUEST_BUDGET = tunables.get("quota", "daily_request_budget")   # config.toml [quota]
+_QUOTA_RESET_MARGIN_SECONDS = 120
+
 _api_calls = [0]
 
 # Stall detection for streamed calls. A streamed reply keeps sending small pieces while the model works,
@@ -256,6 +277,28 @@ class _PerThreadFlag:
 
 
 _quota_seen = _PerThreadFlag()
+_blocked_until = _PerThreadFlag()       # epoch when the first key can be used again, set only when EVERY key is blocked for EVERY model of the chain
+
+
+def quota_blocked_until() -> float | None:
+    """After a failed chain: the time (epoch) the daily quota resets and some key works again, if every key we have was out of quota
+    for every model of the chain; None otherwise (the failure had another cause, or some key could still be tried)."""
+    return _blocked_until[0] or None
+
+
+def _note_all_blocked(models: list[str]) -> None:
+    until = _read_exhausted_until()
+    now = time.time()
+    tags = [tag for _, tag, _ in gemini_keys.configured_slots()]
+    times = []
+    for tag in tags:
+        for model in models:
+            end = until.get(tag + model, 0)
+            if end <= now:
+                _blocked_until[0] = False
+                return
+            times.append(end)
+    _blocked_until[0] = min(times) if times else False
 
 
 def api_calls_made() -> int:
@@ -263,6 +306,43 @@ def api_calls_made() -> int:
     tell an attempt that really tried (and failed) from one that only found every model flagged
     as out of quota, which spent nothing and must not use up one of the limited attempts."""
     return _api_calls[0]
+
+
+_NO_RESPONSE_NAMES = {"ConnectError", "ConnectTimeout", "ConnectionError", "ConnectionRefusedError", "gaierror"}
+_NO_RESPONSE_TEXT = re.compile(r"getaddrinfo|NameResolution|Name or service not known|Network is unreachable"
+                               r"|\[Errno (?:11001|10013|10051|10060|10061|10065)\]", re.IGNORECASE)
+
+
+def _no_response_from_model(error) -> bool:
+    """True when the request never got any answer from Google (DNS fails, the connection is refused, blocked
+    or cannot be opened). Such a failure says nothing about the model or the quota, so it must not use up one of
+    the retry queue's limited attempts and must not count against the model's health. A timeout WHILE waiting
+    for an answer is not in here: the model may really be stalling."""
+    if {c.__name__ for c in type(error).__mro__} & _NO_RESPONSE_NAMES:
+        return True
+    return bool(_NO_RESPONSE_TEXT.search(f"{type(error).__name__}: {error}"))
+
+
+_NET_WAIT_MAX_SECONDS = 1800     # how long one call keeps waiting for the connection to come back before giving the video to the retry queue
+_NET_RETRY_FIRST_SECONDS = 5
+_NET_RETRY_CAP_SECONDS = 30
+
+
+def _call_waiting_for_network(build_call, model_name, limit, log, context):
+    """_call_with_timeout, but when the request cannot reach Google at all (no connection) it tries again at once
+    (short pauses, 5s growing to 30s) until the connection is back. Those tries never reached Google, so they use
+    no quota. Any answer from Google, including an error, is returned or raised exactly as before."""
+    started = time.time()
+    pause = _NET_RETRY_FIRST_SECONDS
+    while True:
+        try:
+            return _call_with_timeout(build_call, model_name, limit)
+        except Exception as e:  # noqa: BLE001
+            if not _no_response_from_model(e) or time.time() - started >= _NET_WAIT_MAX_SECONDS:
+                raise
+            log(f"    ~ {context}: no connection to Google ({type(e).__name__}); trying again in {pause:.0f}s (no quota used)")
+            time.sleep(pause)
+            pause = min(pause * 2, _NET_RETRY_CAP_SECONDS)
 
 
 def _retry_delay_seconds(error) -> float | None:
@@ -273,6 +353,102 @@ def _retry_delay_seconds(error) -> float | None:
         if found:
             return float(found.group(1))
     return None
+
+
+class _FallbackPacific(tzinfo):
+    """US Pacific time computed by the rule in force since 2007 (daylight time from the second Sunday of March 02:00 to the first
+    Sunday of November 02:00). Used only when this Python has no time zone database: the scheduled retry task runs on a Python
+    without the tzdata package, where zoneinfo raised 'No time zone found' and made every retry fail (2026-12-09)."""
+
+    @staticmethod
+    def _sunday_on_or_after(day: datetime) -> datetime:
+        return day + timedelta(days=(6 - day.weekday()) % 7)
+
+    def dst(self, dt):
+        if dt is None:
+            return timedelta(0)
+        wall = dt.replace(tzinfo=None)
+        start = self._sunday_on_or_after(datetime(dt.year, 3, 8, 2))
+        end = self._sunday_on_or_after(datetime(dt.year, 11, 1, 2))
+        repeated_hour = end - timedelta(hours=1)              # 01:00-02:00 happens twice that morning: fold says which one
+        if start <= wall < repeated_hour:
+            return timedelta(hours=1)
+        if repeated_hour <= wall < end:
+            return timedelta(0) if getattr(dt, "fold", 0) else timedelta(hours=1)
+        return timedelta(0)
+
+    def fromutc(self, dt):
+        naive = dt.replace(tzinfo=None)
+        start = self._sunday_on_or_after(datetime(naive.year, 3, 8, 10))     # 02:00 PST = 10:00 UTC
+        end = self._sunday_on_or_after(datetime(naive.year, 11, 1, 9))       # 02:00 PDT = 09:00 UTC
+        daylight = start <= naive < end
+        local = naive + timedelta(hours=-7 if daylight else -8)
+        second_pass = (not daylight) and end <= naive < end + timedelta(hours=1)
+        return local.replace(tzinfo=self, fold=1 if second_pass else 0)
+
+    def utcoffset(self, dt):
+        return timedelta(hours=-8) + self.dst(dt)
+
+    def tzname(self, dt):
+        return "PDT" if self.dst(dt) else "PST"
+
+
+_FALLBACK_PACIFIC = _FallbackPacific()
+
+
+def _pacific_zone():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/Los_Angeles")
+    except Exception:  # noqa: BLE001 -- no time zone database on this Python
+        return _FALLBACK_PACIFIC
+
+
+def _pacific_now(now: float | None = None):
+    return datetime.fromtimestamp(time.time() if now is None else now, _pacific_zone())
+
+
+def _seconds_until_quota_reset(now: float | None = None) -> float:
+    """Seconds until the next midnight in Pacific time (when Google's daily request quota resets), plus a small margin."""
+    from datetime import timedelta, timezone
+    current = _pacific_now(now)
+    following = (current + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    seconds = (following.astimezone(timezone.utc) - current.astimezone(timezone.utc)).total_seconds()
+    return seconds + _QUOTA_RESET_MARGIN_SECONDS
+
+
+def _read_usage() -> dict:
+    """Requests this system sent to Google today (Pacific day), per model and key. Only requests that reached Google are counted."""
+    day = _pacific_now().strftime("%Y-%m-%d")
+    try:
+        data = json.loads(_GEMINI_USAGE_PATH.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, OSError):
+        data = {}
+    if not isinstance(data, dict) or data.get("day") != day or not isinstance(data.get("counts"), dict):
+        return {"day": day, "counts": {}}
+    return data
+
+
+def _usage_count(state_key: str) -> int:
+    try:
+        return int(_read_usage()["counts"].get(state_key, 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _usage_add(state_key: str, amount: int) -> None:
+    data = _read_usage()
+    try:
+        data["counts"][state_key] = max(0, int(data["counts"].get(state_key, 0)) + amount)
+    except (TypeError, ValueError):
+        data["counts"][state_key] = max(0, amount)
+    try:
+        _GEMINI_USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temp = _GEMINI_USAGE_PATH.with_suffix(".tmp")
+        temp.write_text(json.dumps(data), encoding="utf-8")
+        temp.replace(_GEMINI_USAGE_PATH)
+    except OSError:
+        pass
 
 
 def _read_exhausted_until() -> dict:
@@ -294,7 +470,8 @@ def _load_gemini_exhausted_today() -> set[str]:
 
 
 def _mark_gemini_exhausted_on_disk(model_name: str, retry_seconds: float | None = None) -> None:
-    wait = _EXHAUSTION_RECHECK_SECONDS if retry_seconds is None else min(retry_seconds, _EXHAUSTION_RECHECK_SECONDS)
+    to_reset = _seconds_until_quota_reset()
+    wait = to_reset if retry_seconds is None else min(retry_seconds, to_reset)
     until = _read_exhausted_until()
     until[model_name] = time.time() + max(wait, 1.0)
     try:
@@ -490,7 +667,16 @@ def _generate_with_fallback(
             _detail(f"ATTEMPT SKIPPED [{context}] model={state_key}: already known daily-exhausted this run (no call made)")
             _quota_seen[0] = True
             continue
+        if _usage_count(state_key) >= _DAILY_REQUEST_BUDGET:
+            log(f"    ({context}: {model_name} used its daily budget of {_DAILY_REQUEST_BUDGET} requests, skipping until the quota resets -- no API call spent)")
+            file_log.info(f"{context}: model={state_key} daily request budget used, skipped until the quota reset")
+            _detail(f"ATTEMPT SKIPPED [{context}] model={state_key}: daily request budget used (no call made)")
+            _exhausted_models_this_run.add(state_key)
+            _mark_gemini_exhausted_on_disk(state_key)
+            _quota_seen[0] = True
+            continue
         _api_calls[0] += 1
+        _usage_add(state_key, 1)
         _detail(f"ATTEMPT [{context}] model={state_key} call_number_in_process={_api_calls[0]} "
                 f"at {datetime.now().isoformat(timespec='milliseconds')}")
         scaled = scaled_long_wait(context)                   # a long recording gets a longer wait, never a shorter one
@@ -499,8 +685,12 @@ def _generate_with_fallback(
         _detail(f"WAIT LIMIT [{context}] kind={call_kind(context)} limit={limit:.0f}s (ceiling {ceiling:.0f}s, "
                 f"{scaled:.0f}s from the length of the recording)")
         started = time.time()
+        runstate.call_start(context, model_name, key_tag, limit)   # the status page reads what the run waits for from this record
         try:
-            response = _call_with_timeout(build_call, model_name, limit)
+            try:
+                response = _call_waiting_for_network(build_call, model_name, limit, log, context)
+            finally:
+                runstate.call_end()
             took = time.time() - started
             record_success_time(context, took)
             _detail(f"ATTEMPT OK [{context}] model={state_key} took={took:.1f}s")
@@ -516,6 +706,13 @@ def _generate_with_fallback(
             last_error = e
             _detail(f"ATTEMPT FAILED [{context}] model={state_key}: {type(e).__name__}: {e}")
             _block(f"TRACEBACK [{context}] model={state_key}", traceback.format_exc())
+            if _no_response_from_model(e):
+                _api_calls[0] -= 1       # nothing reached Google: not a real request, not a retry attempt, not the model's fault
+                _usage_add(state_key, -1)
+                _detail(f"ATTEMPT NOT COUNTED [{context}] model={state_key}: no answer from Google (network), refunded")
+                log(f"    x {context}: no connection to Google ({type(e).__name__}) -- not counted as an attempt")
+                file_log.warning(f"{context}: model={model_name} no connection to Google, not counted: {e}")
+                continue
             if _is_daily_quota_exhausted(e) or "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
                 _quota_seen[0] = True
             if _is_daily_quota_exhausted(e):
@@ -612,6 +809,34 @@ _SCHEMA_ENABLED = os.environ.get("GEMINI_USE_STRUCTURED_OUTPUT", "0") == "1"
 # gemini-3.6-flash and gemini-3.8-flash both take thinking_level HIGH and a 65,536-token output limit (Google's model pages).
 _MAX_OUTPUT_TOKENS = 65536
 
+# The highest thinking level each model family accepts (user decision 2026-12-08: every setting at the highest level possible).
+# Live probe 2026-12-08: gemini-4-hydrogen accepted XHIGH; gemini-3.8-flash answered HTTP 400 "Thinking level XHIGH is not supported for
+# this model". A family that is not listed keeps HIGH. If a model refuses the level it is given anyway, call_with_model_thinking sends the
+# same call again at HIGH and remembers the refusal for the rest of the process, so a wrong entry here fails no call.
+_THINKING_LEVEL_BY_FAMILY = {"hydrogen": "XHIGH"}
+# A stage's own level beats its family's (user decision 2026-12-11, "نفذ 1"): listen is verbatim transcription, and on Hydrogen at XHIGH every reply
+# that reached us (4 of 4 on 2026-12-11) was cut with no text because the thinking alone used the whole 65,536-token output limit
+# (thoughts_token_count 65,537-65,540), while the 3 listens before XHIGH finished in 94-202 s. The other stages keep their family's level.
+_THINKING_LEVEL_BY_STAGE = {"listen": "HIGH"}
+_thinking_refused: set = set()      # models that answered "thinking level not supported": HIGH from then on
+
+
+def _stage_of(context: str | None) -> str | None:
+    """The stage a call context belongs to ("listen", "extract[1]" -> "extract"), None for a context that is not a stage name."""
+    m = re.match(r"[a-z_]+", context or "")
+    return m.group(0) if m and m.group(0) in STAGES else None
+
+
+def thinking_level_for(model_name: str, stage: str | None = None, override: str | None = None) -> str:
+    """The thinking level this model is sent for this stage: `override` when the caller names one (the extract stage steps down to HIGH
+    after its replies were cut at the token limit), else the stage's own entry in _THINKING_LEVEL_BY_STAGE if it has one, else its
+    family's entry in _THINKING_LEVEL_BY_FAMILY, otherwise HIGH (also when the installed library does not know that level, or the model
+    has refused it)."""
+    level = override or _THINKING_LEVEL_BY_STAGE.get(stage) or _THINKING_LEVEL_BY_FAMILY.get(model_name.rsplit("-", 1)[-1], "HIGH")
+    if model_name in _thinking_refused or not hasattr(types.ThinkingLevel, level):
+        return "HIGH"
+    return level
+
 
 # The API settings each stage sends (design decision 2026-11-06: a change of a stage's settings redoes that stage and every stage
 # after it, exactly like a change of its prompt). ONE source of truth: request_settings(stage) is a plain dict; the config that
@@ -623,17 +848,37 @@ _IMAGE_STAGES = ("match", "caption")          # stages whose request carries the
 
 
 def request_settings(stage: str | None = None) -> dict:
-    """The API settings of one stage, as plain values. Everything in here changes what the model answers. Not in here, on
-    purpose: the model name (chosen at run time by the fallback chain), the timeouts, the key and the pause between attempts
-    -- they protect the run, they do not change the answer. temperature / top_p / top_k are not sent at all (deprecated)."""
+    """The API settings of one stage, as plain values. Everything in here changes what the model answers, and that includes WHICH
+    model answers (user decision 2026-12-11, once every stage runs on the model family only): "model" is the model the stage asks
+    first (stage_primary_model), so a newer Hydrogen redoes a video when it is sent for processing again. Not in here, on purpose: the
+    timeouts, the key and the pause between attempts -- they protect the run, they do not change the answer.
+    temperature / top_p / top_k are not sent at all (deprecated)."""
     if stage is not None and stage not in STAGES:      # a misspelt stage name must not quietly get the generic settings
         raise ValueError(f"unknown stage {stage!r}; the stages are {', '.join(STAGES)}")
-    settings = {"thinking_level": "HIGH", "max_output_tokens": _MAX_OUTPUT_TOKENS}
+    settings = {"thinking_level": "HIGH", "thinking_level_by_family": dict(_THINKING_LEVEL_BY_FAMILY),
+                "max_output_tokens": _MAX_OUTPUT_TOKENS}
+    if stage in _THINKING_LEVEL_BY_STAGE:              # the stage's own level wins over the family's, so the family's is not part of its settings
+        settings["thinking_level"] = _THINKING_LEVEL_BY_STAGE[stage]
+        settings["thinking_level_by_family"] = {}
     if stage in _IMAGE_STAGES:
         settings["media_resolution"] = "ULTRA_HIGH"
     if stage in _JSON_STAGES:
         settings["structured_output"] = bool(_SCHEMA_ENABLED)
+    if stage is not None:
+        settings["model"] = stage_primary_model(stage)
     return settings
+
+
+def stage_primary_model(stage: str) -> str:
+    """The model a stage asks first: the head of the list the stage really uses (_get_models: a .env pin, or the discovered chain
+    narrowed to the family by only_family_for). The chain is read from Google's answer kept in data/models_cache.json, and when that
+    cannot be read the configured last resort is used (the name chain() itself falls back to), so a network problem never changes a
+    fingerprint by itself. Nothing is left over when no model of the family exists: then it is ''."""
+    try:
+        models = _get_models(stage)
+    except Exception:  # noqa: BLE001 -- a fingerprint must not break a run; the last resort is what the chain itself would use
+        models = [tunables.get_text("models", "last_resort")]
+    return models[0] if models else ""
 
 
 def settings_fp(stage: str | None = None) -> str:
@@ -655,6 +900,30 @@ def max_quality_config_kwargs(stage: str | None = None) -> dict:
 def media_resolution_level(stage: str):
     """The media_resolution a stage sends for its images, from request_settings(stage)."""
     return getattr(types.PartMediaResolutionLevel, "MEDIA_RESOLUTION_" + request_settings(stage)["media_resolution"])
+
+
+def _refused_thinking_level(error: Exception) -> bool:
+    text = str(error).lower()
+    return "thinking level" in text and "not supported" in text
+
+
+def call_with_model_thinking(send, model_name: str, config, stage: str | None = None, level_override: str | None = None):
+    """send(config), with the thinking level that suits `model_name` and the stage (thinking_level_for) instead of the shared HIGH in
+    `config`. A model that refuses its level (HTTP 400 "thinking level ... not supported") gets the same call again at the shared HIGH,
+    and is remembered."""
+    level = thinking_level_for(model_name, stage, level_override)
+    if level == "HIGH":
+        return send(config)
+    _detail(f"  THINKING LEVEL [{model_name}] {level}")
+    raised = config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level=getattr(types.ThinkingLevel, level))})
+    try:
+        return send(raised)
+    except Exception as e:  # noqa: BLE001 -- only the refusal of the level is handled here, everything else goes on up
+        if not _refused_thinking_level(e):
+            raise
+        _thinking_refused.add(model_name)
+        _detail(f"  THINKING LEVEL [{model_name}] {level} was refused ({e}); HIGH from now on in this process")
+        return send(config)
 
 
 def _gemini_config_kwargs(schema: type[BaseModel]) -> dict:
@@ -763,12 +1032,12 @@ def set_test_backend(json=None, audio=None) -> None:
     _TEST_JSON, _TEST_AUDIO = json, audio
 
 
-def _client(backup: bool = False):
-    name = "GEMINI_API_KEY_BACKUP" if backup else "GEMINI_API_KEY"
+def _client(backup: bool = False, env_name: str | None = None):
+    name = env_name or ("GEMINI_API_KEY_BACKUP" if backup else "GEMINI_API_KEY")
     api_key = os.environ.get(name)
     if not api_key:
         raise RuntimeError(f"{name} is not set (check your .env)")
-    return genai.Client(api_key=api_key)
+    return genai.Client(api_key=api_key, http_options=netopts.genai_http_options())     # keep-alive probes on idle connections: see netopts.py
 
 
 def _describe_empty(response) -> str:
@@ -819,8 +1088,9 @@ def _require_complete(response) -> None:
         return
     received = len(getattr(response, "text", None) or "")
     detail = _describe_empty(response)
-    raise RuntimeError(f"the reply was cut short, finish_reason={name} ({received} characters received before the cut)"
-                       + (f" [{detail}]" if detail else ""))
+    message = (f"the reply was cut short, finish_reason={name} ({received} characters received before the cut)"
+               + (f" [{detail}]" if detail else ""))
+    raise (ReplyCutByTokenLimit if name == "MAX_TOKENS" else RuntimeError)(message)
 
 
 def _non_empty_text(response) -> str:
@@ -834,7 +1104,13 @@ def _non_empty_text(response) -> str:
     return text
 
 
-def _stream_response(client, model_name: str, contents, config):
+def _stream_response(client, model_name: str, contents, config, stage: str | None = None, level_override: str | None = None):
+    """One model call at the thinking level that suits the model and the stage (call_with_model_thinking)."""
+    return call_with_model_thinking(lambda cfg: _stream_response_once(client, model_name, contents, cfg), model_name, config, stage,
+                                    level_override)
+
+
+def _stream_response_once(client, model_name: str, contents, config):
     """One model call, sent as a stream and joined back into a single answer. Same model, prompt, audio
     and settings as a plain call; the only difference is that pieces arrive while the model works, so
     _call_with_timeout can tell a stuck call (no pieces) from a slow one (pieces still coming)."""
@@ -874,9 +1150,9 @@ def _stream_response(client, model_name: str, contents, config):
     )
 
 
-def _stream_logged(client, model_name: str, contents, config, log):
+def _stream_logged(client, model_name: str, contents, config, log, stage: str | None = None, level_override: str | None = None):
     """_stream_response plus one run-log line with the timing, so the stall limits can be tuned on real numbers."""
-    response = _stream_response(client, model_name, contents, config)
+    response = _stream_response(client, model_name, contents, config, stage, level_override)
     if response.first_piece_s is None:
         log(f"    {model_name}: the reply had no pieces ({response.total_s:.0f}s)")
     else:
@@ -895,7 +1171,9 @@ def _detail_request(kind: str, context: str, models: list, system, contents_text
     """Everything sent to the model, written in full to the run log (see runlog.py)."""
     _detail(f"MODEL CALL [{context}] kind={kind} at {datetime.now().isoformat(timespec='milliseconds')}")
     base = request_settings()
-    _detail(f"  chain={models} thinking_level={base['thinking_level']} max_output_tokens={base['max_output_tokens']} "
+    own = _THINKING_LEVEL_BY_STAGE.get(_stage_of(context))       # a stage's own level replaces the family's (the by_family map is then not used)
+    by_family = {} if own else base['thinking_level_by_family']
+    _detail(f"  chain={models} thinking_level={own or base['thinking_level']} max_output_tokens={base['max_output_tokens']} thinking_level_by_family={by_family} "
             f"structured_output={_SCHEMA_ENABLED} schema={getattr(schema, '__name__', None)} "
             f"timeout={_MODEL_TIMEOUT_SECONDS}s first_chunk_limit={_STREAM_FIRST_CHUNK_SECONDS}s "
             f"stall_limit={_STREAM_STALL_SECONDS}s")
@@ -924,19 +1202,25 @@ def _detail_response(context: str, model_name: str, response) -> None:
 
 
 def _chain_with_key_failover(make_build_call, models: list[str], *, log, context: str, timeout: float):
-    """Runs the model chain on the main key. Only if the chain failed AND a quota limit was involved,
-    and a backup key exists, runs the whole chain once more on the backup key (its quota is separate)
-    before the caller gives up and the video is queued."""
-    _quota_seen[0] = False
-    try:
-        return _generate_with_fallback(models, make_build_call(_client()), log=log, context=context, timeout=timeout)
-    except Exception:  # noqa: BLE001 -- decided below
-        if not (_quota_seen[0] and os.environ.get("GEMINI_API_KEY_BACKUP")):
-            raise
-    log(f"    {context}: quota hit on the main key -- trying the whole chain once on the backup key")
-    file_log.warning(f"{context}: quota hit on the main key, retrying the chain once on the backup key")
-    return _generate_with_fallback(models, make_build_call(_client(backup=True)), log=log, context=context,
-                                   timeout=timeout, key_tag="backup:")
+    """Runs the model chain on the first key. Each time the chain failed AND a quota limit was involved, runs the whole chain once more
+    on the next key (every key is its own Google project, so its quota is separate), until one answers or the keys are used up and the
+    caller gives up and the video is queued."""
+    failure = None
+    for position, (env_name, tag, label) in enumerate(gemini_keys.configured_slots()):
+        _quota_seen[0] = False
+        _blocked_until[0] = False
+        if position:
+            log(f"    {context}: quota hit on the previous key -- trying the whole chain once on key {label} ({env_name})")
+            file_log.warning(f"{context}: quota hit on the previous key, retrying the chain once on {env_name}")
+        client = _client() if position == 0 else _client(backup=True) if env_name == "GEMINI_API_KEY_BACKUP" else _client(env_name=env_name)
+        try:
+            return _generate_with_fallback(models, make_build_call(client), log=log, context=context, timeout=timeout, key_tag=tag)
+        except Exception as e:  # noqa: BLE001 -- decided below
+            failure = e
+            if not _quota_seen[0]:
+                break                       # not about quota: another key would meet the same failure (a 503 is Google's, not the project's)
+    _note_all_blocked(models)
+    raise failure
 
 
 # The request limit is 20 MB in all, and inline audio travels base64-encoded (4/3 of its size), so a recording above this goes through the
@@ -984,7 +1268,7 @@ def generate_audio_text(audio: bytes, prompt: str, *, system: str | None = None,
                     log(f"  {len(audio) / 1e6:.1f} MB is too big to send inline: uploading it once (Files API) ...")
                     uploaded.append(_upload_audio(client, audio, mime))
                 call_contents = [uploaded[0], prompt]
-            resp = _stream_logged(client, model_name, call_contents, config, log)
+            resp = _stream_logged(client, model_name, call_contents, config, log, _stage_of(context))
             _detail_response(context, model_name, resp)
             return _non_empty_text(resp)
         return build_call
@@ -1001,8 +1285,9 @@ def generate_audio_text(audio: bytes, prompt: str, *, system: str | None = None,
 
 
 def generate_json(prompt: str, schema, *, system: str | None = None, context: str,
-                  log=print, timeout: float | None = None) -> tuple:
-    """One JSON call through the model chain; returns (parsed, model_name). The prompt is sent as it is: the reply shape is stated by
+                  log=print, timeout: float | None = None, thinking_level: str | None = None) -> tuple:
+    """One JSON call through the model chain; returns (parsed, model_name). `thinking_level` names a level to send instead of the stage's
+    and the family's (only the extract stage uses it, to step down to HIGH after replies cut at the token limit). The prompt is sent as it is: the reply shape is stated by
     the caller's own prompt file, so it is part of the prompt text that the stage fingerprint covers
    . The reply is read in a tolerant way. (The JSON-Schema hint that used to be appended
     for callers that did not state the shape was removed 2026-11-24: no caller used it.)"""
@@ -1018,12 +1303,14 @@ def generate_json(prompt: str, schema, *, system: str | None = None, context: st
         **max_quality_config_kwargs(),
     )
     _detail_request("json", context, models, system, contents, schema=schema)
+    if thinking_level:
+        _detail(f"  THINKING LEVEL OVERRIDE [{context}] {thinking_level} (asked by the caller, instead of the stage's / family's level)")
     partial: list = []      # replies cut short (token limit, blocked content ...) that still held finished items: (n, model, result)
 
     def make_build_call(client):
         def build_call(model_name: str):
             log(f"  trying {model_name} ...")
-            resp = _stream_logged(client, model_name, contents, config, log)
+            resp = _stream_logged(client, model_name, contents, config, log, _stage_of(context), thinking_level)
             _detail_response(context, model_name, resp)
             try:
                 _require_complete(resp)
@@ -1052,11 +1339,12 @@ def generate_json(prompt: str, schema, *, system: str | None = None, context: st
             timeout=timeout or _MODEL_TIMEOUT_SECONDS,
         )
     except Exception as e:
-        if partial:             # no model gave a finished answer: the fullest cut reply is used, its finished items are not lost
-            n_cut, model_name, result = max(partial, key=lambda entry: entry[0])
-            log(f"    {context}: no model finished its answer -- using the {n_cut} finished item(s) of the cut reply of {model_name}")
-            _detail(f"PARTIAL [{context}] used: {n_cut} item(s) from the cut reply of {model_name} (every model failed: {e})")
-            return result, model_name
-        raise StageSkippedError(f"{context}: all models failed: {e}") from e
+        if partial:             # 2026-12-12 (user decision): a cut reply is NEVER used as the answer, so the video is queued and retried
+            n_cut, model_name, _unused = max(partial, key=lambda entry: entry[0])
+            log(f"    {context}: no model finished its answer -- the {n_cut} finished item(s) of the cut reply of {model_name} are NOT used; the stage is queued for retry")
+            _detail(f"PARTIAL [{context}] NOT used: {n_cut} item(s) from the cut reply of {model_name} (every model failed: {e})")
+        skipped = StageSkippedError(f"{context}: all models failed: {e}")
+        skipped.token_cut = isinstance(e, ReplyCutByTokenLimit)       # the one failure the extract stage answers by stepping its level down
+        raise skipped from e
 
     return result, model_name

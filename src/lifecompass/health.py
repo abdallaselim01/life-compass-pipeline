@@ -14,6 +14,7 @@ health_check.py runs this hourly. The order is always: look, repair, and only th
                     weekly report, no quiet hours (the user has no fixed sleep times). When Telegram itself cannot be reached the
                     problem stays unannounced and is retried at the next run.
   Maintenance       the weekly yt-dlp update (ytdlp_update.py). Quiet: only the log.
+  Mirror report     one log line when the public copy (github_public) is behind the project (mirror_drift; never copies or pushes).
 
 The alert rules are one pure function (apply_policy) so they can be tested without any of the rest.
 """
@@ -187,6 +188,25 @@ def ensure_tasks() -> list[Issue]:
     return issues
 
 
+# 0 = success; the others mean "running now", "has not run yet", "stopped by the user" or "a second start was refused" -- not failures.
+_HARMLESS_TASK_RESULTS = {0, 267008, 267009, 267011, 267014, 2147946720}
+_OWN_TASK = "LifeCompass Health Check"                       # its own last result would only echo what it already reported
+
+
+def check_task_results() -> list[Issue]:
+    """A task that exists and is enabled can still fail every time it runs: its last result is read too."""
+    issues = []
+    for name in task_files():
+        if name == _OWN_TASK:
+            continue
+        r = _powershell(f"(Get-ScheduledTaskInfo -TaskName '{name}' -ErrorAction Stop).LastTaskResult")
+        value = r.stdout.strip()
+        if r.returncode == 0 and value.isdigit() and int(value) not in _HARMLESS_TASK_RESULTS:
+            issues.append(Issue(f"task-result:{name}", f"مهمة «{name}» فشلت في آخر تشغيل (كود {value})",
+                                tunables.get("alerts", "persist_minutes")))
+    return issues
+
+
 def check_database() -> list[Issue]:
     """A failed quick_check is damage and is told at once. A database that cannot be opened for the check (a writer holds it for a
     moment: the journal mode is the default one, where a writer blocks readers) proves nothing, so it is told only when it lasts
@@ -249,7 +269,8 @@ def check_credentials() -> list[Issue]:
                 issues.append(Issue("telegram_token_dead", "The Telegram bot token is rejected (revoked or changed); messages will not be delivered", wait))
         except requests.RequestException:
             pass                                              # no answer proves nothing (and the error text would carry the token)
-    for label, name in (("main", "GEMINI_API_KEY"), ("backup", "GEMINI_API_KEY_BACKUP")):
+    from . import keys as gemini_keys
+    for name, _tag, label in gemini_keys.all_slots():
         key = os.environ.get(name, "")
         if not key:
             continue
@@ -352,12 +373,52 @@ def lock_env_copies(backups: Path | None = None) -> list[str]:
 
 def collect_issues() -> list[Issue]:
     issues: list[Issue] = []
-    for check in (check_listener, ensure_tasks, check_database, check_disk, check_models, check_credentials):
+    for check in (check_listener, ensure_tasks, check_task_results, check_database, check_disk, check_models, check_credentials):
         try:
             issues += check()
         except Exception as e:  # noqa: BLE001 -- one broken check must not hide the others
             file_log.warning(f"{check.__name__} could not run: {type(e).__name__}: {e}")
     return issues
+
+
+# ---------------------------------------------------------------- the public mirror (report only)
+_MIRROR_DIR = PROJECT_ROOT / "github_public"
+_MIRROR_FOLDERS = ("src", "tests", "scripts", "prompts")
+
+
+def mirror_drift(root: Path | None = None, mirror: Path | None = None) -> str:
+    """The public copy (github_public) is kept by hand. This only LOOKS: it counts the files of src, tests, scripts and prompts that
+    changed in the project after the mirror's last commit and still differ from the mirror's copy (or are not in it at all), and
+    returns one sentence about it ("" when there is no mirror, or nothing is behind). It never copies, commits or pushes, and it
+    raises no alert: a push needs the user's word. Some files differ on purpose (the public wording), so the count is a signal, not a verdict."""
+    root = Path(root) if root else PROJECT_ROOT
+    mirror = Path(mirror) if mirror else root / "github_public"
+    if not (mirror / ".git").exists():
+        return ""
+    r = subprocess.run(["git", "-C", str(mirror), "log", "-1", "--format=%ct"], capture_output=True, text=True,
+                       creationflags=_NO_WINDOW, timeout=30)
+    if r.returncode != 0 or not r.stdout.strip().isdigit():
+        return ""
+    last_commit = int(r.stdout.strip())
+    behind = []
+    for folder in _MIRROR_FOLDERS:
+        for f in sorted((root / folder).rglob("*")):
+            if not f.is_file() or "__pycache__" in f.parts or f.suffix == ".pyc":
+                continue
+            rel = f.relative_to(root)
+            if f.stat().st_mtime <= last_commit:
+                continue
+            twin = mirror / rel
+            try:
+                if not twin.exists() or twin.read_bytes() != f.read_bytes():
+                    behind.append(rel.as_posix())
+            except OSError:
+                continue
+    if not behind:
+        return ""
+    when = datetime.fromtimestamp(last_commit).strftime("%Y-%m-%d")
+    return (f"the public copy (github_public) is behind: {len(behind)} file(s) of src/tests/scripts/prompts changed after its last "
+            f"commit ({when}) and differ from it, e.g. {', '.join(behind[:3])}; report only, nothing is copied or pushed")
 
 
 # ---------------------------------------------------------------- the run
@@ -435,5 +496,11 @@ def run(send: Callable[[str], bool] | None = None, now: float | None = None) -> 
         retention.sweep(now)
     except Exception as e:  # noqa: BLE001 -- housekeeping must never break the health run
         file_log.warning(f"retention did not run: {type(e).__name__}: {e}")
+    try:
+        drift = mirror_drift()
+        if drift:
+            file_log.info(drift)
+    except Exception as e:  # noqa: BLE001 -- a report must never break the health run
+        file_log.warning(f"mirror drift check did not run: {type(e).__name__}: {e}")
     file_log.info(f"health run: {len(issues)} open issue(s): {[i.key for i in issues]}")
     return state

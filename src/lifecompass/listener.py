@@ -75,7 +75,8 @@ def record_start(path: Path | None = None, now: float | None = None, pid: int | 
         began = prev.get("started")
         when = datetime.fromtimestamp(began).strftime("%Y-%m-%d %H:%M:%S") if isinstance(began, (int, float)) else "an unknown time"
         return (f"the previous listener (pid {prev['pid']}, started {when}) ended without recording a reason: it was stopped from outside "
-                f"the process (taskkill, a restart of the machine) or the interpreter died")
+                f"the process (taskkill, a restart of the machine) or the interpreter died; a restart on purpose with scripts\\restart_listener.py "
+                f"records its reason")
     return None
 
 
@@ -141,16 +142,67 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin if origin and origin.strip().lower() != "null" and _site_allowed(origin) else None
 
-    def _send(self, status: int, body: str):
+    def _send(self, status: int, body: str, content_type: str = "text/plain; charset=utf-8"):
         payload = body.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         if (origin := self._cors_origin()):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def _status_refused(self) -> str | None:
+        """The live status page (status.py) is read-only and for this computer's own browser: the Host must be a loopback name (no DNS
+        rebinding), an Origin or Referer, when sent, must be this same listener (its own page asking for its own JSON), and a call the browser
+        itself marks cross-site is refused. A page of another site can neither read it nor use it."""
+        host = (self.headers.get("Host") or "").strip()
+        if (urlparse(f"//{host}").hostname or "") not in LOOPBACK_HOSTS:
+            return f"Host={host}"
+        for name in ("Origin", "Referer"):
+            value = self.headers.get(name)
+            if value is not None and (urlparse(value).hostname or "").lower() not in LOOPBACK_HOSTS:
+                return f"{name}={value}"
+        if (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+            return "Sec-Fetch-Site=cross-site"
+        return None
+
+    def _status(self, path: str):
+        refused = self._status_refused()
+        if refused:
+            file_log.warning(f"403: status page refused ({refused})")
+            self._send(403, "forbidden")
+            return
+        from . import status
+        if path == "/status":
+            self._send(200, status.PAGE_HTML, "text/html; charset=utf-8")
+        else:
+            self._send(200, json.dumps(status.collect(), ensure_ascii=False), "application/json; charset=utf-8")
+
+    def _stream(self):
+        """/status/stream: the status page is PUSHED every change as a Server-Sent Event (status.stream_events) instead of asking every few seconds.
+        Same access rules as the page; a closed tab only ends this connection's thread."""
+        refused = self._status_refused()
+        if refused:
+            file_log.warning(f"403: status stream refused ({refused})")
+            self._send(403, "forbidden")
+            return
+        from . import status
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def write(chunk: bytes) -> None:
+            self.wfile.write(chunk)
+            self.wfile.flush()
+
+        try:
+            status.stream_events(write)
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -163,6 +215,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         file_log.debug(f"GET {self.path} from {self.client_address}")
+        if parsed.path in ("/status", "/status.json"):
+            self._status(parsed.path)
+            return
+        if parsed.path == "/status/stream":
+            self._stream()
+            return
         if parsed.path != "/process":
             file_log.warning(f"404 for path={parsed.path}")
             self._send(404, "not found")

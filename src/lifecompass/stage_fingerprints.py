@@ -13,8 +13,8 @@ alone. `plan()` compares what is recorded for a video with what the prompts are 
 redo (that stage and every later one) and the stages whose stored result is reused.
 
 A stage's own contribution is its prompt AND its API settings (llm.request_settings): sha16(prompt_fp + ":" + settings_fp).
-A change of either one redoes the stage and every stage after it. The model name is NOT part of it (it is chosen at run time by
-the fallback chain). Two more stages run after the principles exist -- match, caption (see post_current / post_plan):
+A change of either one redoes the stage and every stage after it. The model the stage asks first IS part of it (since 2026-12-11, once every
+stage runs on the model family only): a newer model of the family redoes the video when it is sent for processing again. Two more stages run after the principles exist -- match, caption (see post_current / post_plan):
 each has its own prompt and settings, caption covers match, and both cover the last principle stage.
 
 No database, no model call, no network. The settings are read from llm (imported inside settings_fp, so the module itself

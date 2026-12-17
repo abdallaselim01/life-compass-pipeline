@@ -36,6 +36,9 @@ min_seconds_for_rate_check = 120      # this check runs on recordings longer tha
 max_repair_growth = 2                 # a repaired passage may not grow beyond the model's wording by more than this factor
 min_repair_coverage = 0.5             # lowest share of the model's words that must be found in the text
 
+[extract_retry]                       # لو رد الاستخراج اتقطع بـMAX_TOKENS (التفكير خلّص حد الخرج) السيستم بينزّل مستوى التفكير
+max_level_attempts = 2                # عدد المحاولات على المستوى الأعلى (XHIGH) قبل النزول لـHIGH: المحاولة 1 و2 على XHIGH والتالتة وكل اللي بعدها على HIGH. مش جزء من بصمة المرحلة
+
 [waits]
 timeout_margin = 2.0                  # wait limit = margin x the slowest success recorded for the call kind
 timeout_floor_seconds = 120.0         # lowest wait limit for any call kind
@@ -44,12 +47,16 @@ stream_stall_seconds = 120.0          # silence allowed between two pieces of a 
 long_wait_seconds_per_audio_minute = 20.0   # the wait limit of listen and extract grows with the recording length: not less than (recording minutes x this number) seconds, and the 900-second ceiling rises with it (0 = no growth). A 34-minute video = 680 seconds, two hours = 2400
 exhaustion_recheck_seconds = 1800.0   # how often a model whose daily quota ran out is asked again
 
+[network]                             # اتصال Gemini: الشبكة عندنا بتقفل أي اتصال ساكت حوالي 300 ثانية (اتثبت 2026-12-15 في docs\tcp_keepalive_20261215.md)، فالنظام بيبعت إشارة حياة (TCP keep-alive) تمنع القفل
+keepalive_idle_seconds = 60           # بعد قد إيه من الصمت تتبعت أول إشارة (لازم أقل بكتير من 300)
+keepalive_interval_seconds = 20       # الفاصل بين الإشارات لو ما اتردّش عليها
+
 [models]
 chain_length = 3                      # how many models, newest first, in the chain
 family = "hydrogen"                   # the model family the chain is built from: exactly gemini-<number>-<name> (no lite, no preview, no alias). "flash" restores the former chain
 last_resort = "gemini-4-hydrogen"     # the chain if Google has never been asked (no saved list at all)
 after = ["gemini-3.8-flash", "gemini-3.6-flash"]   # models by name that follow the chain family in exactly this order; if the list is emptied ([]) the chain is the family alone
-only_family_for = ["extract"]         # stages that run on the models of the family only, never on any other model (the extraction, 2026-12-04). If the model is down the video waits in the queue and is retried. [] restores the full chain
+only_family_for = ["all"]         # stages that run on the models of the family only ("all" = every stage); if the model is down the video waits in the queue. [] restores the full chain
 refresh_hours = 6.0                   # how often Google is asked for the available models
 failures_to_count_as_down = 2         # consecutive failures that make a model count as down in the "all models are failing" alert (the chain order is fixed and nothing changes it)
 
@@ -79,18 +86,25 @@ run_logs_days = 60.0                  # run logs logs\<date_time>.log older than
 [snapshots]                          # automatic daily copy of the database (backups\db_daily): once a day, and only if the database changed since the last copy
 keep = 14                             # how many of the newest copies stay; older ones are moved (not deleted) to backups\retired_<date>\db_daily
 
-[retry]                              # the retry task (every 5 minutes)
-max_attempts = 36                     # attempts per video (36 x 5 minutes = 3 hours) before giving up and reporting
-max_delivery_attempts = 288             # Telegram delivery attempts (288 x 5 minutes = one day) before stopping quietly (the principles still come back through the random resurfacing)
+[retry]                              # the retry task (every minute)
+max_attempts = 500                    # real attempts per video before giving up; the daily quota governs the rate, so this is only a safety net
+max_delivery_attempts = 288             # Telegram delivery attempts before stopping quietly (the principles still come back through the random resurfacing)
+base_delay_seconds = 60               # wait between two attempts of one video; doubles after each failure up to max_delay_seconds
+max_delay_seconds = 60                # longest wait between two attempts (same as base = a fixed minute)
 
 [liveness]                           # listener monitoring
 hung_after = 3                       # consecutive checks it is stuck in before it is restarted
 launch_grace_seconds = 60             # a listener started less than this long ago is not started again (the watchdog and the hourly check may meet)
 
+[quota]                              # Gemini daily quota (resets at midnight Pacific time)
+daily_request_budget = 20
+
 [domains]                            # the domain stage (domains.py)
 max_new_per_call = 3                  # most new domains one classification call may add (the rest stay without a domain and are retried)
 backfill_videos_per_run = 5           # how many old videos the retry task classifies again per run (no bookmarklet needed)
 backfill_max_attempts = 6             # attempts per video for the same fingerprint before it stops until the prompt or the settings change
+review_max_changes = 5              # most domain merges or renames in one review (domain_review.py)
+review_samples = 5                  # example principles the model sees for each domain it added, to judge it
 
 [language]
 unclear_marker = "[غير واضح]"   # what the prompts tell the model to write for speech it cannot make out; change it together with the prompts

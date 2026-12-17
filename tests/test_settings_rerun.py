@@ -7,7 +7,7 @@ import pytest
 from google.genai import types
 
 from lc_test_helpers import get_image
-from lifecompass import enrichment, llm, pipeline, store
+from lifecompass import enrichment, llm, modelchain, pipeline, store
 from lifecompass import stage_fingerprints as sf
 
 # fixtures and helpers of the sibling test modules
@@ -36,13 +36,14 @@ def test_the_config_that_is_sent_is_built_from_the_settings_dict_of_each_stage()
                                                                               base.max_output_tokens)
 
 
-def test_only_the_stages_that_send_a_picture_have_a_media_resolution_and_the_model_is_never_a_setting():
+def test_only_the_stages_that_send_a_picture_have_a_media_resolution_and_every_stage_has_its_model():
     assert "describe" not in llm.STAGES
     for stage in ("match", "caption"):
         assert llm.request_settings(stage)["media_resolution"] == "ULTRA_HIGH"
         assert llm.media_resolution_level(stage) == types.PartMediaResolutionLevel.MEDIA_RESOLUTION_ULTRA_HIGH
     assert all("media_resolution" not in llm.request_settings(s) for s in llm.STAGES if s not in ("match", "caption"))
-    assert all("model" not in llm.request_settings(s) for s in llm.STAGES)
+    assert all(llm.request_settings(s)["model"] == llm.stage_primary_model(s) for s in llm.STAGES)       # since 2026-12-11 the model is a setting
+    assert "model" not in llm.request_settings()                                                            # the generic (no stage) settings name none
 
 
 def test_the_settings_fingerprint_is_stable_and_follows_every_setting(monkeypatch):
@@ -238,3 +239,40 @@ def test_a_changed_setting_of_listen_redoes_every_stage_and_tells_the_user_why(e
     fps = store.get_stage_fingerprints(VID)
     assert fps["listen"]["settings_fp"] == "changed" and fps["extract"]["effective_fp"] == sf.current_fingerprints()["extract"].effective_fp
     assert pipeline.process_video(URL, log=quiet).message == "Already processed -- skipped."
+
+
+# ---- the model is part of the stage fingerprint (user decision 2026-12-11) -------------------------------------------
+def test_a_newer_model_of_the_family_changes_every_stage_fingerprint_and_the_plan_redoes_from_listen(monkeypatch):
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    before_settings = {s: llm.settings_fp(s) for s in llm.STAGES}
+    before = sf.current_fingerprints()
+    stored = {s: before[s].effective_fp for s in before}
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-5-hydrogen", "gemini-4-hydrogen"])
+    assert llm.stage_primary_model("extract") == "gemini-5-hydrogen"
+    assert all(llm.settings_fp(s) != before_settings[s] for s in llm.STAGES)
+    details = {s: {"prompt_fp": before[s].prompt_fp, "settings_fp": before[s].settings_fp} for s in before}
+    plan = sf.plan(stored, sf.current_fingerprints(), details)
+    assert plan.needed and plan.rerun_from == "listen" and plan.kinds["listen"] == "settings"        # the prompt is the same: the settings (the model) changed
+
+
+def test_the_same_model_gives_the_same_fingerprint(monkeypatch):
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    a = {s: llm.settings_fp(s) for s in llm.STAGES}
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"])   # fallbacks behind the first do not count
+    assert a == {s: llm.settings_fp(s) for s in llm.STAGES}
+
+
+def test_a_chain_that_cannot_be_read_falls_back_to_the_last_resort_not_to_a_changed_fingerprint(monkeypatch):
+    def broken():
+        raise RuntimeError("no list, no cache")
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    ok = llm.settings_fp("extract")
+    monkeypatch.setattr(modelchain, "chain", broken)
+    assert llm.stage_primary_model("extract") == "gemini-4-hydrogen"       # [models] last_resort
+    assert llm.settings_fp("extract") == ok
+
+
+@pytest.mark.real_model_policy
+def test_with_the_family_policy_on_a_stage_asks_the_family_model_first_even_if_another_model_is_first_in_the_list(monkeypatch):
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-3.8-flash", "gemini-4-hydrogen"])
+    assert all(llm.stage_primary_model(s) == "gemini-4-hydrogen" for s in llm.STAGES)       # only_family_for = ["all"] drops the Flash models

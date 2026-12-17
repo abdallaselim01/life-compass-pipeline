@@ -31,13 +31,14 @@ import lifecompass  # noqa: E402,F401 -- puts the active library set (vendor_dep
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
-from lifecompass import store, tunables
+from lifecompass import domain_review, store, tunables
 from lifecompass.pipeline import (run_stages, PRODUCTION_STAGES, _RunLogger, file_log, retry_supplementary, parse_supplementary_payload,
                                   DELIVER_STAGE, parse_delivery_payload, run_is_live, title_is_placeholder)
-from lifecompass.pipeline import refresh_stale_domains, stale_domain_videos
+from lifecompass.pipeline import refresh_stale_domains, stale_domain_videos, quota_wait_active
 from lifecompass.audio import video_info
 from lifecompass.llm import reset_exhausted_models, api_calls_made
 from lifecompass.publisher import send_message, send_photo_group
+from lifecompass import heartbeat
 
 def _h(value) -> str:
     """Text for a Telegram message sent with parse_mode=HTML (a title or an error text may hold < > &)."""
@@ -45,6 +46,49 @@ def _h(value) -> str:
 
 
 MAX_ATTEMPTS = tunables.get("retry", "max_attempts")  # 36 x 5 minutes = 3 hours before giving up and notifying (config.toml [retry])
+RETRY_BASE_SECONDS = tunables.get("retry", "base_delay_seconds")   # config.toml [retry]
+RETRY_CAP_SECONDS = tunables.get("retry", "max_delay_seconds")
+
+
+def retry_delay_seconds(attempts: int) -> float:
+    """How long a video waits after its n-th failed attempt before the next one: 5, 10, 20, 40 minutes, then at most an hour.
+    Every request that reaches Google counts against the day's 20, a 503 included, so retries are spaced instead of hammering."""
+    if attempts <= 0:
+        return 0.0
+    return float(min(RETRY_BASE_SECONDS * 2 ** (attempts - 1), RETRY_CAP_SECONDS))
+
+
+SLOW_CYCLE_SECONDS = 300    # the task runs every minute; Telegram delivery, supplementary work and the domain refresh keep their 5-minute rhythm
+
+
+def _due_after(p, seconds: float) -> bool:
+    """True when at least `seconds` have passed since the row's last attempt (unreadable time: due)."""
+    from datetime import datetime
+    try:
+        last = datetime.fromisoformat(p.last_attempt_at)
+    except (TypeError, ValueError):
+        return True
+    return (datetime.now() - last).total_seconds() >= seconds
+
+
+def _due(p) -> bool:
+    """True when enough time has passed since the video's last attempt."""
+    return _due_after(p, retry_delay_seconds(p.attempts))
+
+
+def _slow_cycle_elapsed(key: str) -> bool:
+    """For work that has no queue row (the domain refresh): True at most once per SLOW_CYCLE_SECONDS."""
+    import time as _time
+    try:
+        last = float(store.get_setting(key, "0") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    if _time.time() - last < SLOW_CYCLE_SECONDS:
+        return False
+    store.set_setting(key, str(_time.time()))
+    return True
+
+
 MAX_DELIVERY_ATTEMPTS = tunables.get("retry", "max_delivery_attempts")  # 288 x 5 minutes = a day of waiting for Telegram before giving up (quietly: see _retry_delivery)
 
 
@@ -77,6 +121,7 @@ def _retry_supplementary(p) -> None:
             f"⚠️ <b>Some extra steps did not finish</b>\nVideo: {_h(p.title)}\nMissing: {' + '.join(missing)}\nThe principles and images themselves were saved and are shown as usual, but these steps were not completed after {p.attempts} attempts.",
             log=print,
         )
+        store.record_abandoned(p.video_id, p.title, "supplementary", p.attempts, p.last_error, " + ".join(missing))
         store.delete_pending_retry(p.id)
         return
 
@@ -117,6 +162,7 @@ def _retry_delivery(p) -> None:
         return
     if p.attempts >= MAX_DELIVERY_ATTEMPTS:
         file_log.warning(f"retry_pending: giving up on delivering {p.title!r} to Telegram after {p.attempts} attempts")
+        store.record_abandoned(p.video_id, p.title, "deliver", p.attempts, p.last_error)
         store.delete_pending_retry(p.id)
         return
 
@@ -167,16 +213,41 @@ def _refresh_domains() -> None:
         file_log.exception("retry_pending: the domain refresh failed")
 
 
+def _review_domains() -> None:
+    """The domain review (domain_review.py): merges duplicate domains and fixes names, only when the model added a domain and the list
+    changed since the last review, and only once the domain stage has caught up. Quiet on Telegram: nothing here changes what the user
+    already received."""
+    try:
+        if domain_review.pending() is None or stale_domain_videos():
+            return
+        reset_exhausted_models()
+        rlog = _RunLogger("domain review", print)
+        try:
+            result = domain_review.run_if_due(rlog) or {}
+            rlog(f"-> Domain review: {result.get('status', 'nothing due')}; merged {result.get('merged', [])}; renamed {result.get('renamed', [])}")
+            rlog.close(f"ok (domain review: {result.get('status', 'nothing due')})")
+        except Exception:
+            rlog.close("domain review crashed")
+            raise
+    except Exception:
+        file_log.exception("retry_pending: the domain review failed")
+
+
 def main() -> None:
+    heartbeat.beat("retry_pending")          # the status page tells a stopped task from an idle one by this mark
+    from lifecompass import pipeline as _pipeline, runstate
+    runstate.prune(alive=_pipeline._pid_alive)   # run records of processes that died a day ago
     pending = store.get_pending_retries()
 
     for p in pending:
         if p.stage == DELIVER_STAGE:
-            _retry_delivery(p)
+            if _due_after(p, SLOW_CYCLE_SECONDS):
+                _retry_delivery(p)
             continue
 
         if p.stage == "supplementary":
-            _retry_supplementary(p)
+            if _due_after(p, SLOW_CYCLE_SECONDS):
+                _retry_supplementary(p)
             continue
 
         if run_is_live(p):
@@ -188,8 +259,15 @@ def main() -> None:
                 f"❌ <b>The video was given up on after {p.attempts} failed attempts</b>\nVideo: {_h(p.title)}\nLast error: {_h(p.last_error)}\nSend the bookmarklet again manually if you still want it.",
                 log=print,
             )
+            store.record_abandoned(p.video_id, p.title, "video", p.attempts, p.last_error, p.stage)
             store.delete_pending_retry(p.id)
             continue
+
+        if quota_wait_active(p.video_id):
+            continue            # every key is out of quota until the daily reset and the user was told: nothing can be sent before then
+
+        if not _due(p):
+            continue            # spaced retries: the next attempt for this video is not due yet
 
         if title_is_placeholder(p):
             try:                                    # the first step (reading the video's page) failed when it was started
@@ -228,7 +306,9 @@ def main() -> None:
             except Exception:
                 file_log.exception("Failed to send the unhandled-exception Telegram alert itself")
 
-    _refresh_domains()
+    if _slow_cycle_elapsed("retry_pending.last_domain_refresh"):
+        _refresh_domains()
+        _review_domains()
 
 
 if __name__ == "__main__":

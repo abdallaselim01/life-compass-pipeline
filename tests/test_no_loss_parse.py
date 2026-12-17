@@ -103,7 +103,7 @@ def chain(monkeypatch):
     monkeypatch.setattr(llm, "_client", lambda backup=False: object())
 
     def install(by_model):
-        def fake(client, model_name, contents, config, log):
+        def fake(client, model_name, contents, config, log, stage=None, level_override=None):
             answer = by_model[model_name]
             if isinstance(answer, Exception):
                 raise answer
@@ -116,12 +116,12 @@ def run_json():
     return llm.generate_json("prompt", ExtractionResult, context="extract[1]", log=lambda *a, **k: None)
 
 
-def test_when_every_model_fails_the_finished_items_of_the_fullest_cut_reply_are_used(chain):
+def test_when_every_model_fails_a_cut_reply_is_never_used_the_stage_is_queued_for_retry(chain):
     cut_a = reply('{"items": [' + dumps(A) + ", " + dumps(B) + ', {"te', finish="MAX_TOKENS")
     cut_b = reply('{"items": [' + dumps(A) + ', {"te', finish="MAX_TOKENS")
     chain({"a": cut_a, "b": cut_b})
-    result, model = run_json()
-    assert model == "a" and [i.text for i in result.items] == pairs(A, B)
+    with pytest.raises(llm.StageSkippedError):
+        run_json()
 
 
 def test_a_finished_answer_from_the_next_model_wins_over_a_cut_one(chain):

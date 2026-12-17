@@ -56,6 +56,9 @@ _TABLE = {
         "max_repair_growth": (2, 1, 20),
         "min_repair_coverage": (0.5, 0.0, 1.0),
     },
+    "extract_retry": {
+        "max_level_attempts": (2, 1, 10),
+    },
     "waits": {
         "timeout_margin": (2.0, 1.0, 100.0),
         "timeout_floor_seconds": (120.0, 1.0, 86400.0),
@@ -64,9 +67,18 @@ _TABLE = {
         "exhaustion_recheck_seconds": (1800.0, 1.0, 86400.0),
         "long_wait_seconds_per_audio_minute": (20.0, 0.0, 3600.0),
     },
+    "network": {
+        "keepalive_idle_seconds": (60, 5, 240),
+        "keepalive_interval_seconds": (20, 1, 120),
+    },
     "retry": {
-        "max_attempts": (36, 1, 10000),
+        "max_attempts": (500, 1, 10000),
         "max_delivery_attempts": (288, 1, 100000),
+        "base_delay_seconds": (60, 1, 86400),
+        "max_delay_seconds": (60, 1, 86400),
+    },
+    "quota": {
+        "daily_request_budget": (20, 1, 1000000),
     },
     "liveness": {
         "hung_after": (3, 1, 100),
@@ -94,6 +106,8 @@ _TABLE = {
         "max_new_per_call": (3, 0, 20),
         "backfill_videos_per_run": (5, 1, 100),
         "backfill_max_attempts": (6, 1, 1000),
+        "review_max_changes": (5, 0, 50),
+        "review_samples": (5, 0, 20),
     },
     "maintenance": {
         "ytdlp_check_days": (7.0, 0.1, 365.0),
@@ -125,7 +139,7 @@ _TEXT = {
 # Lists of plain model names (same word rule as the text settings): default []
 _WORDS = {
     "models": {
-        "only_family_for": ["extract"],        # stages that run on the models of the family only, never on any other (the extraction, 2026-12-04)
+        "only_family_for": ["all"],            # stages that run on the models of the family only, never on any other; "all" = every stage (the whole system on Hydrogen, 2026-12-09; the extraction alone since 2026-12-04)
         "after": [],                           # exact model names tried after the family chain, in this order (2026-11-24)
     },
 }

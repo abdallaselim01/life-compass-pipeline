@@ -15,7 +15,6 @@ read, rather than one wall of text you skim once and forget.
 from __future__ import annotations
 
 import html
-import os
 import sys
 import random
 from datetime import datetime

@@ -42,4 +42,6 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 from lifecompass.resurface import run_random_resurface
 
 if __name__ == "__main__":
+    from lifecompass import heartbeat
+    heartbeat.beat("resurface")
     run_random_resurface()

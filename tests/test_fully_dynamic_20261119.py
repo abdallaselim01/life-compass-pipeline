@@ -163,6 +163,7 @@ def retry(env, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "run_stages", lambda *a, **k: pytest.fail("a delivery row must not restart the pipeline"))
+    monkeypatch.setattr(module, "SLOW_CYCLE_SECONDS", 0)       # these tests queue a row and retry it at once; the 5-minute rhythm is tested in test_quota_policy
     return module
 
 

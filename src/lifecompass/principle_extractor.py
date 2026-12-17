@@ -232,12 +232,60 @@ def split_at_unclear(text: str) -> list:
     return [piece for piece in (part.strip().lstrip(_CLINGING_PUNCTUATION).strip() for part in text.split(UNCLEAR_MARKER)) if piece]
 
 
-def extract_principles(doc: SourceDocument, title: str, *, log=print) -> tuple:
-    """Returns ([text, ...], model_name). Raises llm.StageSkippedError when no model could answer."""
+class TokenCutCounter:
+    """How many times the extract call of one video was cut at the output-token limit (finish_reason MAX_TOKENS). In memory by default; with
+    `load` / `save` (the pipeline passes functions that read and write the settings table) the count survives a run that ends in the
+    retry queue, so a 503 or a restart between two attempts never starts the ladder over. Production code stays free of the database."""
+
+    def __init__(self, load=None, save=None):
+        self._save = save
+        try:
+            self.count = max(0, int(load() or 0)) if load else 0
+        except (TypeError, ValueError):
+            self.count = 0
+
+    def add(self) -> int:
+        self.count += 1
+        if self._save:
+            try:
+                self._save(self.count)
+            except Exception:  # noqa: BLE001 -- a count that cannot be saved must never stop the extraction
+                pass
+        return self.count
+
+
+def extract_principles(doc: SourceDocument, title: str, *, log=print, cuts: TokenCutCounter | None = None) -> tuple:
+    """Returns ([text, ...], model_name). Raises llm.StageSkippedError when no model could answer.
+
+    Level ladder (user decision 2026-12-13, this stage only): the call runs at the model's own level (XHIGH on Hydrogen). A reply cut at the
+    token limit is asked again at once; the first config.toml [extract_retry] max_level_attempts attempts keep the model's own level and the
+    next one steps down to HIGH. Only a cut counts (`StageSkippedError.token_cut`): a 503, a quota limit, a timeout or any other failure
+    is raised as before and changes nothing. When the HIGH attempt is cut as well the error is raised (the video waits in the retry queue,
+    and every later attempt stays at HIGH, because `cuts` remembers the count)."""
+    cuts = cuts if cuts is not None else TokenCutCounter()
+    keep_level = tunables.get("extract_retry", "max_level_attempts")
     _detail(f"EXTRACT input: title={title!r}, {len(doc.units)} paragraph(s), "
             f"{sum(len(u.text.split()) for u in doc.units)} words, doc_hash={doc.doc_hash}")
-    res, model = llm.generate_json(render(doc, title), ExtractionResult, system=_load_prompt(),
-                                   context="extract[1]", log=log)
+    while True:
+        level = None if cuts.count < keep_level else "HIGH"        # None = the model's own level (XHIGH on Hydrogen)
+        attempt = cuts.count + 1
+        own = "the model's own level (XHIGH on Hydrogen)"
+        _detail(f"EXTRACT attempt {attempt}: thinking level {level or own} "
+                f"({cuts.count} earlier cut(s) at the token limit; {keep_level} attempt(s) keep the model's own level)")
+        try:
+            res, model = llm.generate_json(render(doc, title), ExtractionResult, system=_load_prompt(),
+                                           context="extract[1]", log=log, thinking_level=level)
+            break
+        except llm.StageSkippedError as e:
+            if not e.token_cut:
+                raise
+            n = cuts.add()
+            _detail(f"EXTRACT attempt {attempt} was cut at the token limit (cut #{n})")
+            if n > keep_level:
+                log(f"  ! Extract: the reply was cut at the token limit even at HIGH (cut #{n}); the video waits in the retry queue.")
+                raise
+            log(f"  ! Extract: the reply was cut at the token limit (cut #{n}); asking again at "
+                f"{'the same level' if n < keep_level else 'HIGH'}.")
     _detail(f"EXTRACT reply parsed: {len(res.items)} item(s) from {model}")
     out = []
     view = _clean_view(doc)

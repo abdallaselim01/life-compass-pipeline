@@ -25,7 +25,7 @@
     <TimeTrigger>
       <StartBoundary>2026-09-11T14:21:19+03:00</StartBoundary>
       <Repetition>
-        <Interval>PT5M</Interval>
+        <Interval>PT1M</Interval>
         <Duration>P3650D</Duration>
         <StopAtDurationEnd>true</StopAtDurationEnd>
       </Repetition>

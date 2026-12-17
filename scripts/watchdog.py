@@ -26,9 +26,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from lifecompass import liveness   # standard library only inside: the watchdog stays independent of the rest of the package
+from lifecompass import heartbeat  # standard library only too
 
 
 def main() -> None:
+    heartbeat.beat("watchdog")
     # Up: nothing to do (the expected common case). Down: the silent launcher is started. Holding the port without answering for
     # three probes in a row (about 15 minutes): the stuck process is stopped and the launcher started (audit 2026-11-21, P2).
     liveness.ensure()

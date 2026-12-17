@@ -22,10 +22,11 @@ def test_google_reset_delay_is_read_from_the_error():
     assert llm._retry_delay_seconds("503 UNAVAILABLE") is None
 
 
-def test_a_flag_is_short_even_when_google_announces_a_very_long_delay(state_file):
+def test_a_flag_lasts_until_the_daily_reset(state_file, monkeypatch):
+    monkeypatch.setattr(llm, "_seconds_until_quota_reset", lambda now=None: 40000.0)
     llm._mark_gemini_exhausted_on_disk("m1", 64091.0)
     until = json.loads(state_file.read_text())["until"]["m1"]
-    assert until - time.time() <= llm._EXHAUSTION_RECHECK_SECONDS + 5
+    assert 39990 <= until - time.time() <= 40005
     assert llm._load_gemini_exhausted_today() == {"m1"}
 
 

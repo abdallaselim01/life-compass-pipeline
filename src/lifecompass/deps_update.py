@@ -184,8 +184,18 @@ sys.exit(1 if bad else 0)
 """
 
 
+def _console_python() -> str:
+    """The Python the checks run in. The hourly health run is a scheduled task started with pythonw.exe (no console), and a test run
+    under pythonw cannot start ffmpeg.exe (a console program): imageio-ffmpeg then says "No ffmpeg exe could be found" although the file
+    is intact. Reproduced 2026-12-14: the same test file passes under python.exe and fails under pythonw.exe, and that false failure was
+    what rejected google-genai 3.9.0. python.exe from the same folder is used instead; CREATE_NO_WINDOW keeps it invisible."""
+    exe = Path(sys.executable)
+    twin = exe.with_name("python.exe")
+    return str(twin) if exe.name.lower() == "pythonw.exe" and twin.is_file() else sys.executable
+
+
 def _run(args: list, env: dict, timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+    return subprocess.run([_console_python(), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           creationflags=_NO_WINDOW, env=env, cwd=str(PROJECT_ROOT), timeout=timeout)
 
 
@@ -201,7 +211,8 @@ _RETRY_PAUSE_SECONDS = 60
 def check_tests(folder: Path) -> tuple[bool, str]:
     """The full test suite against the new set. A failure gets ONE more try after a pause: the first run of a freshly written binary
     (imageio-ffmpeg's ffmpeg.exe is run once to prove it works) can be held up by the antivirus scanning it, which showed up as
-    "No ffmpeg exe could be found" in the very first run of this updater (2026-11-28) although the same set passed minutes later."""
+    "No ffmpeg exe could be found" in the very first run of this updater (2026-11-28) although the same set passed minutes later.
+    The failure of 2026-12-14 was a different cause, found and fixed in _console_python (tests cannot start ffmpeg under pythonw)."""
     for attempt in (1, 2):
         r = _run(["-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-x", "--no-header"], _env(folder), 1500)
         if r.returncode == 0:
@@ -239,7 +250,7 @@ def gate(folder: Path, targets: dict) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- switching
 def _install(folder: Path, targets: dict) -> tuple[bool, str]:
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "--target", str(folder), "--cache-dir", str(ROOT / _CACHE), "--no-compile",
+    r = subprocess.run([_console_python(), "-m", "pip", "install", "--target", str(folder), "--cache-dir", str(ROOT / _CACHE), "--no-compile",
                         "--disable-pip-version-check", *[f"{name}=={version}" for name, version in targets.items()]],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW, timeout=900)
     if r.returncode == 0:
@@ -277,6 +288,41 @@ def prune(keep: set[str]) -> None:
             file_log.info(f"old library set {folder.name} is still in use ({type(e).__name__}): moved at a later run")
 
 
+_STALE_SET_MIN_AGE_SECONDS = 3600                            # a set younger than this may be one that is still being built
+
+
+def retire_stale_sets() -> list[str]:
+    """Moves (never deletes) every library set that was built for another Python than the running one to backups/ (user order 2026-12-14:
+    fully automatic). Such a set is never imported (lifecompass/__init__.py ignores it, so a Python upgrade cannot break the imports): it is
+    dead weight, about 130 MB each. An ACTIVE pointer that names one is cleared, so the project's own libraries are used until a fresh
+    set is made. A set younger than an hour is left alone (it may be one a running update is still building). Returns the names moved."""
+    retired: list[str] = []
+    for folder in sorted(ROOT.glob("set_*")):
+        try:
+            tag = (folder / "PYTHON_TAG").read_text(encoding="utf-8").strip()
+        except OSError:
+            tag = ""
+        if tag == python_tag():
+            continue
+        try:
+            if time.time() - folder.stat().st_mtime < _STALE_SET_MIN_AGE_SECONDS:
+                continue
+        except OSError:
+            continue
+        target = PROJECT_ROOT / "backups" / f"deps_vendor_{folder.name}"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(folder), str(target))
+        except OSError as e:
+            file_log.info(f"library set {folder.name} (built for {tag or 'an unknown Python'}) could not be moved now ({type(e).__name__}): later run")
+            continue
+        retired.append(folder.name)
+        file_log.info(f"library set {folder.name} was built for {tag or 'an unknown Python'}, not for {python_tag()}: moved to backups\\{target.name}")
+    if _active_name() in retired:
+        _activate("")
+    return retired
+
+
 def trim_cache() -> None:
     """The wheel cache keeps what saves downloads; past maintenance.deps_cache_limit_mb it is moved (never deleted) to backups/ and starts over."""
     cache = ROOT / _CACHE
@@ -301,6 +347,7 @@ def update() -> str:
     new_dir: Path | None = None
     try:
         current = current_versions()
+        state["versions"] = dict(current)                   # what is really in use now (a check that changes nothing used to leave it stale)
         now, min_age = time.time(), tunables.get("maintenance", "deps_min_age_days")
         allow_major = tunables.get("maintenance", "deps_allow_major") > 0
         pypi_cache = state.setdefault("pypi", {})
@@ -364,6 +411,10 @@ def update() -> str:
 def maybe_update() -> str:
     """The weekly check (called by the health run): does nothing until maintenance.deps_check_days have passed, or until the time set for
     a retry after an inconclusive check (Google busy) has come."""
+    try:
+        retire_stale_sets()
+    except Exception as e:  # noqa: BLE001 -- housekeeping must never stop the update check
+        file_log.warning(f"retiring stale library sets failed: {type(e).__name__}: {e}")
     state = _read_state()
     retry_due = float(state.get("retry_after", 0) or 0)
     if time.time() - float(state.get("last_check", 0) or 0) < tunables.get("maintenance", "deps_check_days") * 86400 \

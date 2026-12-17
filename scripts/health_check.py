@@ -26,6 +26,8 @@ from lifecompass import health
 
 
 def main() -> None:
+    from lifecompass import heartbeat
+    heartbeat.beat("health_check")
     state = health.run()
     open_issues = state.get("issues", {})
     print(f"open issues: {sorted(open_issues) or 'none'}")

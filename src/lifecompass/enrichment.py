@@ -21,6 +21,7 @@ from .llm import (
     _chain_with_key_failover,
     _gemini_config_kwargs,
     _get_models,
+    call_with_model_thinking,
     max_quality_config_kwargs,
     media_resolution_level,
     _parse_structured,
@@ -131,14 +132,13 @@ def match_principles_to_images(
                 contents.append(f"Image {i}:")
                 contents.append(types.Part.from_bytes(
                     data=data, mime_type=mime_type, media_resolution=media_resolution_level("match")))
-            response = client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(
+            response = call_with_model_thinking(
+                lambda cfg: client.models.generate_content(model=model_name, contents=contents, config=cfg),
+                model_name,
+                types.GenerateContentConfig(
                     **_gemini_config_kwargs(ImageMatchResult),
                     **max_quality_config_kwargs("match"),
-                ),
-            )
+                ))
             return _parsed_or_raise(response, ImageMatchResult)
         return build_call
 
@@ -196,18 +196,18 @@ def caption_standalone_image(image: ImageInput, transcript_text: str, log=print)
     def make_build_call(client):
         def build_call(model_name: str):
             log(f"  trying {model_name} ...")
-            response = client.models.generate_content(
-                model=model_name,
-                contents=[
-                    types.Part.from_bytes(
-                        data=image_bytes, mime_type=mime_type, media_resolution=media_resolution_level("caption")),
-                    prompt,
-                ],
-                config=types.GenerateContentConfig(
+            caption_contents = [
+                types.Part.from_bytes(
+                    data=image_bytes, mime_type=mime_type, media_resolution=media_resolution_level("caption")),
+                prompt,
+            ]
+            response = call_with_model_thinking(
+                lambda cfg: client.models.generate_content(model=model_name, contents=caption_contents, config=cfg),
+                model_name,
+                types.GenerateContentConfig(
                     **_gemini_config_kwargs(CaptionResult),
                     **max_quality_config_kwargs("caption"),
-                ),
-            )
+                ))
             return _parsed_or_raise(response, CaptionResult)
         return build_call
 

@@ -13,7 +13,7 @@ import threading
 import traceback
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import audio as _audio
@@ -23,9 +23,11 @@ from .enrichment import (
     caption_standalone_image,
     post_stage_prompt_fps,
 )
-from .llm import reset_exhausted_models, StageSkippedError, api_calls_made, set_audio_minutes
+from . import keys as gemini_keys
+from .llm import reset_exhausted_models, StageSkippedError, api_calls_made, set_audio_minutes, quota_blocked_until
 from .document import SourceDocument, DOC_VERSION
 from .production import run_production
+from .principle_extractor import TokenCutCounter
 from .runlog import block as _block, clear_sink, detail as _detail, set_sink, snapshot_lines
 from .images import process_pending_images, read_image
 from .publisher import send_message, send_photo_group
@@ -33,6 +35,7 @@ from .logging_setup import get_logger
 from . import stage_fingerprints as sf
 from . import domains as domain_stage
 from . import store, tunables
+from . import runstate
 
 file_log = get_logger("pipeline")
 
@@ -108,6 +111,39 @@ class _RunLogger:
         clear_sink(self._sink)
         self._write_raw(f"=== run finished: {outcome} (total {total:.1f}s) ===\n")
         self._fh.close()
+
+def _tell_quota_wait(video_id: str, video_title: str, label: str, blocked_until: float, rlog) -> None:
+    """Tells the user ONCE per quota day that every key is out of quota and the video resumes by itself after the reset."""
+    when = datetime.fromtimestamp(blocked_until)
+    told_for = when.strftime("%Y-%m-%d")
+    if store.get_setting(f"quota_notice:{video_id}") == told_for:
+        return
+    today = datetime.now().date()
+    day = "النهارده" if when.date() == today else "بكرة" if when.date() == today + timedelta(days=1) else told_for
+    sent = send_message(
+        f"⏳ <b>حصة Gemini اليومية خلصت على كل المفاتيح ({gemini_keys.count()})</b>\nالفيديو: {html.escape(video_title, quote=False)}\nالمرحلة: {label}\n"
+        f"الحصة بتتجدد منتصف الليل بتوقيت المحيط الهادي، يعني {day} حوالي الساعة {when:%H:%M} بتوقيتك.\n"
+        "هتتعاد المحاولة تلقائيًا من نفس المرحلة بعد التجديد، من غير أي تدخل منك.",
+        log=rlog,
+    )
+    if sent is not False:                       # a send that failed is tried again by the next retry cycle
+        store.set_setting(f"quota_notice:{video_id}", told_for)
+
+
+def quota_wait_active(video_id: str) -> bool:
+    """True while this video waits for the daily quota reset and the user has already been told: the retry task then skips it
+    (no use opening a run that cannot send anything). Deleting data/gemini_exhausted_state.json ends the wait at once."""
+    try:
+        until = float(store.get_setting(f"retry_blocked_until:{video_id}", "0") or 0)
+    except ValueError:
+        return False
+    if until <= time.time():
+        return False
+    if store.get_setting(f"quota_notice:{video_id}") != datetime.fromtimestamp(until).strftime("%Y-%m-%d"):
+        return False
+    from .llm import _load_gemini_exhausted_today
+    return bool(_load_gemini_exhausted_today())
+
 
 def _format_retry_error(error) -> str:
     """HTML-escape and box a raw exception string in a <pre> block so it
@@ -187,12 +223,19 @@ def run_is_live(p, now: datetime | None = None) -> bool:
     return bool(pid) and _pid_alive(pid)
 
 
+# video_id -> when its run started, for the runs working IN THIS PROCESS right now. The status page lives in the listener and asks, so a
+# run of the listener is known for certain; a run of another process (the retry task) is known by that task's heartbeat (heartbeat.py).
+_ACTIVE_RUNS: dict = {}
+
+
 def run_stages(video_id: str, video_title: str, url: str, rlog,
                stage: str = "listen", rerun_note: str = "") -> PipelineResult:
     """The run itself (_run_stages) under a queue row that says it is running, with a heartbeat: a run that dies with its process
     (restart, crash, power loss) is found by scripts/retry_pending.py and finished, instead of being lost without a word
     (audit 2026-11-22). A normal ending replaces or deletes the row."""
     owns_row = store.mark_run_started(video_id, url, video_title, stage, os.getpid())
+    _ACTIVE_RUNS[video_id] = time.time()
+    runstate.begin(video_id, "video", video_id=video_id, title=video_title, step=stage)   # the page reads this record instead of guessing
     stop = threading.Event()
     if owns_row:
         def beat() -> None:
@@ -206,6 +249,8 @@ def run_stages(video_id: str, video_title: str, url: str, rlog,
         return _run_stages(video_id, video_title, url, rlog, stage=stage, rerun_note=rerun_note)
     finally:
         stop.set()
+        _ACTIVE_RUNS.pop(video_id, None)
+        runstate.end()
 
 
 def _note_audio_length(video_id: str) -> None:
@@ -286,6 +331,10 @@ def _run_stages(video_id: str, video_title: str, url: str, rlog,
         # an attempt that sent nothing to any model (every one flagged out of quota) does not use up a retry
         store.save_pending_retry(video_id, url, video_title, failed_stage, "{}", "", str(err),
                                  count_attempt=api_calls_made() > calls_before)
+        blocked_until = quota_blocked_until()                       # every key out of quota: remember until when, and tell the user once
+        store.set_setting(f"retry_blocked_until:{video_id}", str(blocked_until or 0))
+        if blocked_until:
+            _tell_quota_wait(video_id, video_title, label, blocked_until, rlog)
         if previous is None or previous.stage != failed_stage:      # tell the user once, not on every 5-minute retry
             send_message(
                 f"⏳ <b>The video is in the retry queue</b>\nVideo: {html.escape(video_title, quote=False)}\nStage: {label}\nReason:\n{_format_retry_error(err)}\nIt will be retried automatically later from the same stage; there is no need to press the bookmarklet again.",
@@ -295,8 +344,15 @@ def _run_stages(video_id: str, video_title: str, url: str, rlog,
         return PipelineResult(ok=False, message=f"{failed_stage} could not run, queued for retry: {err}")
 
     rlog(f"-> Producing principles (listen -> extract), starting at '{stage}' ...")
+    # How many times this video's extract call was cut at the output-token limit under the current extract fingerprint (the thinking-level
+    # ladder in principle_extractor.extract_principles); kept in the settings table so it survives the retry queue, and a changed prompt or
+    # setting (a new fingerprint) starts it over.
+    extract_fp = (fingerprints.get("extract") or (None, sf.with_settings("extract", prompt_fps["extract"])))[1]
+    cuts_key = f"extract_cuts:{video_id}:{extract_fp}"
+    token_cuts = TokenCutCounter(load=lambda: store.get_setting(cuts_key, "0"),
+                                 save=lambda n: store.set_setting(cuts_key, str(n)))
     try:
-        result = run_production(video_id, video_title, log=rlog, doc=doc, on_document=on_document)
+        result = run_production(video_id, video_title, log=rlog, doc=doc, on_document=on_document, token_cuts=token_cuts)
     except StageSkippedError as e:
         return queue_retry(e, getattr(e, "stage", "listen"))
     except Exception as e:
@@ -681,6 +737,15 @@ def _images_only_pass(video_id: str, url: str, rlog) -> str | None:
 
 
 def retry_supplementary(video_id: str, payload: dict, rlog) -> dict | None:
+    """retry_supplementary_inner, recorded as a run (runstate) from its first line to its last, whatever way it ends."""
+    runstate.begin(video_id, "supplementary", video_id=video_id, step="supplementary")
+    try:
+        return _retry_supplementary_inner(video_id, payload, rlog)
+    finally:
+        runstate.end()
+
+
+def _retry_supplementary_inner(video_id: str, payload: dict, rlog) -> dict | None:
     """Completes what parse_supplementary_payload describes. Returns the
     payload of whatever is STILL outstanding, or None when everything is
     done. Order: image matching; then standalone
@@ -791,6 +856,15 @@ def stale_domain_videos() -> list:
 
 
 def refresh_stale_domains(rlog=print, limit: int | None = None) -> list:
+    """_refresh_stale_domains_inner, recorded as a run (runstate): background work that no queue row explains."""
+    runstate.begin("refresh-domains", "refresh", step="domain")
+    try:
+        return _refresh_stale_domains_inner(rlog, limit)
+    finally:
+        runstate.end()
+
+
+def _refresh_stale_domains_inner(rlog=print, limit: int | None = None) -> list:
     """Redoes the domain stage (and nothing else) for stale videos, a few per run, with no bookmark needed (Fully Automated). A video
     whose attempts for the current fingerprint are used up is left alone until the prompt or the settings change. Returns the ids done."""
     todo = []

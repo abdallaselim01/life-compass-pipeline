@@ -1,0 +1,4 @@
+=== DOMAINS ===
+{domains}
+
+Review the list now and answer with the JSON object only.

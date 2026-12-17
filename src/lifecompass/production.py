@@ -45,7 +45,7 @@ def _tag(stage: str, err: Exception) -> Exception:
 def run_production(video_id: str, title: str, *, log=print,
                    doc: SourceDocument | None = None,
                    audio_path: Path | None = None,
-                   on_document=None) -> ProductionResult:
+                   on_document=None, token_cuts=None) -> ProductionResult:
     if doc is None:
         try:
             _detail(f"STAGE listen start: video_id={video_id} title={title!r}")
@@ -70,7 +70,7 @@ def run_production(video_id: str, title: str, *, log=print,
     _detail(f"STAGE extract start: {len(doc.units)} paragraph(s), doc_hash={doc.doc_hash}")
     t_extract = time.monotonic()
     try:
-        found, model = extract_principles(doc, title, log=log)
+        found, model = extract_principles(doc, title, log=log, cuts=token_cuts)
     except llm.StageSkippedError as e:
         _detail(f"STAGE extract FAILED after {time.monotonic() - t_extract:.1f}s: {e}")
         raise _tag("extract", e)

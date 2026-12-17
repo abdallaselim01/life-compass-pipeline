@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -229,6 +229,21 @@ CREATE TABLE IF NOT EXISTS domain_changes (
     new_domain TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT '',
     changed_at TEXT NOT NULL
+);
+
+-- A domain that the domain review (domain_review.py) merged into another or renamed: its row as it was, when and why. Nothing is lost,
+-- and the principles it held are listed one by one in domain_changes (reason "domain review ...").
+CREATE TABLE IF NOT EXISTS domains_archive (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    key TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    reference TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    archived_at TEXT NOT NULL,
+    merged_into TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -555,6 +570,78 @@ def apply_domains(video_id: str, assignments: dict, reason: str) -> int:
     return changed
 
 
+def domain_usage() -> dict:
+    """{domain name: number of principles in it} for every domain in the list (0 for an empty one)."""
+    with _connect() as conn:
+        counts = {r["domain"]: r["n"] for r in conn.execute("SELECT domain, COUNT(*) AS n FROM principles GROUP BY domain")}
+        names = [r["name"] for r in conn.execute("SELECT name FROM domains ORDER BY id")]
+    return {name: counts.get(name, 0) for name in names}
+
+
+def domain_samples(name: str, limit: int) -> list:
+    """Up to `limit` principle texts of a domain, newest first: what the domain review judges a domain by."""
+    if limit <= 0:
+        return []
+    with _connect() as conn:
+        rows = conn.execute("SELECT principle FROM principles WHERE domain = ? ORDER BY id DESC LIMIT ?", (name, limit)).fetchall()
+    return [r["principle"] for r in rows]
+
+
+def _move_principles(conn: sqlite3.Connection, old: str, new: str, reason: str, now: str) -> int:
+    rows = conn.execute("SELECT id, video_id FROM principles WHERE domain = ?", (old,)).fetchall()
+    for r in rows:
+        conn.execute("UPDATE principles SET domain = ? WHERE id = ?", (new, r["id"]))
+        conn.execute("""INSERT INTO domain_changes (principle_id, video_id, old_domain, new_domain, reason, changed_at)
+                        VALUES (?, ?, ?, ?, ?, ?)""", (r["id"], r["video_id"], old, new, reason, now))
+    return len(rows)
+
+
+def _archive_domain(conn: sqlite3.Connection, row, now: str, merged_into: str, reason: str) -> None:
+    conn.execute("""INSERT INTO domains_archive (name, key, description, reference, source, created_at, archived_at, merged_into, reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (row["name"], row["key"], row["description"], row["reference"], row["source"], row["created_at"], now, merged_into, reason))
+
+
+def merge_domain(source: str, target: str, reason: str) -> int:
+    """The domain review merges a domain the model added into another domain: every principle of `source` moves to `target` (each move
+    recorded in domain_changes), the row of `source` is archived (domains_archive) and removed from the list. One transaction. Only a domain
+    with source 'model' can be merged away (the reviewed base domains never are). Returns how many principles moved; ValueError when
+    the merge is not allowed (nothing changes)."""
+    now = datetime.now().isoformat()
+    with _connect() as conn:
+        src = conn.execute("SELECT * FROM domains WHERE key = ?", (domain_key(source),)).fetchone()
+        dst = conn.execute("SELECT * FROM domains WHERE key = ?", (domain_key(target),)).fetchone()
+        if src is None or dst is None or src["id"] == dst["id"]:
+            raise ValueError(f"{source!r} -> {target!r}: not two different listed domains")
+        if src["source"] != "model":
+            raise ValueError(f"{src['name']!r} is not a domain the model added: it is never merged away")
+        moved = _move_principles(conn, src["name"], dst["name"], f"domain review: merged into {dst['name']} ({reason})", now)
+        _archive_domain(conn, src, now, dst["name"], reason)
+        conn.execute("DELETE FROM domains WHERE id = ?", (src["id"],))
+    return moved
+
+
+def rename_domain(old: str, new_name: str, description: str, reason: str) -> int:
+    """The domain review renames a domain the model added (a new name and description): its principles follow (each recorded in
+    domain_changes) and the old row is archived. One transaction. ValueError when it is not allowed (not a model domain, or the new
+    name is another domain's name): nothing changes. Returns how many principles moved."""
+    now = datetime.now().isoformat()
+    new_name = " ".join(new_name.split())
+    key = domain_key(new_name)
+    with _connect() as conn:
+        src = conn.execute("SELECT * FROM domains WHERE key = ?", (domain_key(old),)).fetchone()
+        if src is None:
+            raise ValueError(f"{old!r} is not a listed domain")
+        if src["source"] != "model":
+            raise ValueError(f"{src['name']!r} is not a domain the model added: it is never renamed")
+        if not key or conn.execute("SELECT 1 FROM domains WHERE key = ? AND id != ?", (key, src["id"])).fetchone():
+            raise ValueError(f"{new_name!r} is empty or already the name of another domain")
+        _archive_domain(conn, src, now, "", f"renamed to {new_name}: {reason}")
+        conn.execute("UPDATE domains SET name = ?, key = ?, description = ? WHERE id = ?", (new_name, key, description.strip(), src["id"]))
+        moved = 0 if src["name"] == new_name else _move_principles(conn, src["name"], new_name, f"domain review: renamed from {src['name']} ({reason})", now)
+    return moved
+
+
 def get_existing_principle_texts() -> set[str]:
     """Normalized-text set for dedup, same pattern as the language
     pipeline's get_existing_fronts()."""
@@ -846,6 +933,34 @@ def get_pending_retries() -> list[PendingRetry]:
 def delete_pending_retry(retry_id: int) -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM pending_retries WHERE id = ?", (retry_id,))
+
+
+_ABANDONED_KEY = "abandoned_work"
+_ABANDONED_KEEP = 20
+
+
+def record_abandoned(video_id: str, title: str, kind: str, attempts: int, last_error: str, note: str = "") -> None:
+    """The retry task gave up on something and deleted its queue row (2026-12-12): without this record the video simply vanished from the
+    status page. kind: "video" (cancelled for good), "supplementary" (domain / image steps left undone), "deliver" (Telegram never took
+    the messages). One entry per (video, kind), the newest 20 kept. Never raises: bookkeeping must not break the retry task."""
+    try:
+        import json
+        rows = [r for r in get_abandoned() if not (r.get("video_id") == video_id and r.get("kind") == kind)]
+        rows.append({"video_id": video_id, "title": title, "kind": kind, "attempts": int(attempts), "last_error": str(last_error or "")[:600],
+                     "note": note, "at": datetime.now().isoformat(timespec="seconds")})
+        set_setting(_ABANDONED_KEY, json.dumps(rows[-_ABANDONED_KEEP:], ensure_ascii=False))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def get_abandoned() -> list:
+    """What the retry task gave up on, oldest first (see record_abandoned). An unreadable value is an empty list."""
+    try:
+        import json
+        rows = json.loads(get_setting(_ABANDONED_KEY, "[]") or "[]")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    except Exception:  # noqa: BLE001
+        return []
 
 
 # --- Screenshot images (see images.py for the capture/enhance/describe flow) ---

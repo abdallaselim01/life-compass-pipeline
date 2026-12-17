@@ -10,7 +10,7 @@ IMAGES = [(b"x", "image/png")]
 
 def _two_key_clients(asked, reply):
     """A fake genai.Client factory: which key a request was made with is recorded in `asked`."""
-    def make(api_key=None):
+    def make(api_key=None, http_options=None):
         def generate_content(**kw):
             asked.append(api_key)
             return types.SimpleNamespace(text=json.dumps(reply))
@@ -56,7 +56,7 @@ def test_an_unreadable_answer_moves_to_the_next_model(monkeypatch):
         return types.SimpleNamespace(text="garbage" if kw["model"] == "a" else json.dumps({"matches": []}))
 
     client = types.SimpleNamespace(models=types.SimpleNamespace(generate_content=generate_content))
-    monkeypatch.setattr(enrichment.genai, "Client", lambda api_key=None: client)
+    monkeypatch.setattr(enrichment.genai, "Client", lambda api_key=None, http_options=None: client)
 
     def parse(response, schema):
         try:

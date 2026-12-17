@@ -77,6 +77,24 @@ def _isolated_housekeeping(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_heartbeats(tmp_path, monkeypatch):
+    """The scheduled tasks' liveness marks of a test go to a temporary folder, never to the real data/heartbeat_*.json."""
+    from lifecompass import heartbeat
+    monkeypatch.setattr(heartbeat, "DATA_DIR", tmp_path / "heartbeats")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_run_records(tmp_path, monkeypatch):
+    """The run records (runstate) of a test go to a temporary folder, and no run of an earlier test is still "current" in this thread."""
+    from lifecompass import runstate
+    monkeypatch.setattr(runstate, "DATA_DIR", tmp_path / "runstate")
+    runstate._local.stack = []
+    yield
+    runstate._local.stack = []
+
+
+@pytest.fixture(autouse=True)
 def _restore_real_model_backend():
     """Every test starts and ends with the real model backend restored."""
     from lifecompass import llm
@@ -129,4 +147,25 @@ def _no_model_policy_unless_asked(request, monkeypatch):
     real = tunables.get_words
     monkeypatch.setattr(tunables, "get_words",
                         lambda section, key: [] if (section, key) == ("models", "only_family_for") else real(section, key))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _isolated_gemini_quota_state(tmp_path, monkeypatch):
+    """The exhausted-model flags and the daily request counter of the tests never touch the real data/ files."""
+    from lifecompass import llm
+    monkeypatch.setattr(llm, "_GEMINI_STATE_PATH", tmp_path / "gemini_exhausted_state.json")
+    monkeypatch.setattr(llm, "_GEMINI_USAGE_PATH", tmp_path / "gemini_usage_state.json")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_credentials(monkeypatch):
+    """The real keys and bot token that listener.py / cli.py load from .env into the process never reach a test: a test sees only the
+    keys it sets itself (so the key-count assumptions hold on any machine), and none can send a real Telegram message or call Google."""
+    from lifecompass import keys
+    for env_name, _tag, _label in keys.all_slots():
+        monkeypatch.delenv(env_name, raising=False)
+    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        monkeypatch.delenv(name, raising=False)
     yield

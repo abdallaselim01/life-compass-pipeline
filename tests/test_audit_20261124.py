@@ -216,7 +216,7 @@ def test_a_failure_reading_the_length_never_stops_a_run(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ C: the numbers come from config.toml, with the same defaults
 def test_the_numbers_that_were_hard_coded_keep_their_values_as_defaults():
-    assert tunables.get("retry", "max_attempts") == 36
+    assert tunables.get("retry", "max_attempts") == 500
     assert tunables.get("retry", "max_delivery_attempts") == 288
     assert tunables.get("liveness", "hung_after") == 3
     assert tunables.get("liveness", "launch_grace_seconds") == 60
@@ -238,7 +238,7 @@ def test_the_retry_task_reads_its_caps_from_config():
     spec = importlib.util.spec_from_file_location("retry_pending_cfg", Path(__file__).resolve().parents[1] / "scripts" / "retry_pending.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert (mod.MAX_ATTEMPTS, mod.MAX_DELIVERY_ATTEMPTS) == (36, 288)
+    assert (mod.MAX_ATTEMPTS, mod.MAX_DELIVERY_ATTEMPTS) == (500, 288)
 
 
 def test_the_daily_count_is_not_read_from_the_environment_any_more(monkeypatch):

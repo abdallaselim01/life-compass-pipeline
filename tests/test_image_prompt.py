@@ -55,7 +55,7 @@ def chain(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY_BACKUP", raising=False)
     sent, reply = [], {"text": '{"matches": []}'}
 
-    def make(api_key=None):
+    def make(api_key=None, http_options=None):
         def generate_content(**kw):
             sent.append(kw)
             return pytypes.SimpleNamespace(text=reply["text"])

@@ -1,5 +1,6 @@
 """Prompt review 2026-11-21: the request texts are prompt files that the stage fingerprints cover,
 the prompts say what they now say, and the literal-text guard works on whole words. No model is called."""
+from lifecompass import domain_review
 from lifecompass import principle_extractor as pe
 from lifecompass import stage_fingerprints as sf
 from lifecompass.document import SourceDocument, Unit
@@ -9,7 +10,10 @@ PROMPTS = sf.PROJECT_ROOT / "prompts"
 
 def test_every_prompt_file_is_in_a_stage_fingerprint_except_the_caption_prompt_that_post_stage_fingerprints_cover():
     used = {name for table in (sf.STAGE_PROMPTS, sf.POST_STAGE_PROMPTS) for names in table.values() for name in names}
-    assert {p.name for p in PROMPTS.glob("*.txt")} == used | {"standalone_image_caption_prompt.txt"}
+    # the domain review is not a per-video stage: its two prompt files are covered by its own fingerprint (domain_review.current_fingerprint)
+    review = set(domain_review._PROMPTS)
+    assert review == {"domain_review_prompt.txt", "domain_review_request.txt"} and not (review & used)
+    assert {p.name for p in PROMPTS.glob("*.txt")} == used | review | {"standalone_image_caption_prompt.txt"}
 
 
 def test_the_extract_request_is_the_title_then_the_marker_then_the_paragraphs():

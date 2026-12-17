@@ -19,7 +19,8 @@ before). Three things are involved in the chain:
   3. WHAT the user pinned: GEMINI_MODELS (and GEMINI_MODELS_LISTEN) in .env still win when they are set, as an explicit override
      (llm._get_models); with none set, this module decides.
 
-The model is not part of any stage fingerprint, so a model change re-runs nothing.
+Since 2026-12-11 the model a stage asks first (llm.stage_primary_model: the head of this chain, narrowed to the family) IS part of that stage's
+settings fingerprint: a newer model of the family redoes a video, but only when it is sent for processing again.
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import tunables
+from . import netopts, tunables
 from .logging_setup import get_logger
 
 file_log = get_logger("modelchain")
@@ -72,15 +73,16 @@ def _list_remote() -> list[str]:
 
 
 def _ask_google() -> list[str]:
-    """Names of the models the key can call for generateContent. Main key first, the backup key when the main one cannot list."""
+    """Names of the models the key can call for generateContent. The first key first, the next ones when it cannot list."""
     from google import genai
     last_error = None
-    for env_name in ("GEMINI_API_KEY", "GEMINI_API_KEY_BACKUP"):
+    from . import keys as gemini_keys
+    for env_name, _tag, _label in gemini_keys.all_slots():
         key = os.environ.get(env_name)
         if not key:
             continue
         try:
-            client = genai.Client(api_key=key)             # kept in a variable: a client nobody holds is closed at once, and the list is lazy
+            client = genai.Client(api_key=key, http_options=netopts.genai_http_options())   # kept in a variable: a client nobody holds is closed at once, and the list is lazy
             names = [(m.name or "").replace("models/", "") for m in client.models.list()
                      if "generateContent" in (m.supported_actions or [])]
             if names:

@@ -76,8 +76,9 @@ def snapshot_lines(root: Path) -> list:
         lines.append(f"  library versions unavailable: {e}")
     for name in _ENV_NAMES:
         lines.append(f"  env {name}={os.environ.get(name)!r}")
+    from . import keys as gemini_keys
     lines.append(f"  env GEMINI_API_KEY set={bool(os.environ.get('GEMINI_API_KEY'))} "
-                 f"GEMINI_API_KEY_BACKUP set={bool(os.environ.get('GEMINI_API_KEY_BACKUP'))}")
+                 f"GEMINI_API_KEY_BACKUP set={bool(os.environ.get('GEMINI_API_KEY_BACKUP'))} keys set in all={gemini_keys.count()}")
     for folder, pattern in (("src/lifecompass", "*.py"), ("prompts", "*.txt")):
         for f in sorted((root / folder).glob(pattern)):
             try:

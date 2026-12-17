@@ -74,7 +74,7 @@ def test_the_client_that_lists_the_models_stays_open_while_the_list_is_read(monk
     from google import genai
 
     class FakeClient:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options=None):
             self.closed = False
             ref = weakref.ref(self)
 

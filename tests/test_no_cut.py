@@ -62,7 +62,7 @@ def run(monkeypatch, audio, limit=None):
     monkeypatch.setattr(llm, "_detail_response", lambda *a, **k: None)
     monkeypatch.setattr(llm, "_non_empty_text", lambda resp: "text")
 
-    def stream(client, model_name, contents, config, log):
+    def stream(client, model_name, contents, config, log, stage=None):
         sent.append((model_name, contents))
         if model_name == "m1":
             raise RuntimeError("the first model fails")
