@@ -1,4 +1,4 @@
-"""Listen asks Hydrogen at HIGH, the other stages keep the family's XHIGH (user decision 2026-12-11). Evidence: logs/20261211_*.log, every
+"""Listen asks Hydrogen at HIGH, the other stages keep the family's XHIGH (design decision 2026-12-11). Evidence: logs/20261211_*.log, every
 listen reply that reached us at XHIGH was cut with no text (thoughts_token_count 65,537-65,540 of the 65,536 limit). No model is called."""
 from google.genai import types
 

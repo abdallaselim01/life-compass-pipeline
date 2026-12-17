@@ -4,7 +4,7 @@ GEMINI_API_KEY is the first, GEMINI_API_KEY_BACKUP the second, GEMINI_API_KEY_3 
 request count belongs to one key, so each key has a tag put in front of the model name: "" (first), "backup:", "key3:" ...
 
 What the PERSON reads (a health alert, a log line, the status page) is the label, and the label counts the keys that are set, in order:
-"مفتاح 1 (الأساسي)", "مفتاح 2" ... (user, 2026-12-11: with the backup retired, the keys named _3 .. _11 were shown as "رقم 3" .. "رقم 11", which
+"Key 1 (main)", "Key 2" ... (with the backup retired, the keys named _3 .. _11 were shown as "Key 3" .. "Key 11", which
 read as eleven keys with a number 2 missing). The env names and the tags are NOT renamed: files and quota state are keyed by them."""
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ def all_slots() -> list[tuple[str, str, str]]:
     for env_name, tag in raw:
         if env_name == "GEMINI_API_KEY" or os.environ.get(env_name):          # a key that is set takes the next number
             position += 1
-            label = "مفتاح 1 (الأساسي)" if position == 1 else f"مفتاح {position}"
+            label = "Key 1 (main)" if position == 1 else f"Key {position}"
         else:
-            label = f"{env_name} (مش متضاف)"                                  # never shown: every reader skips a key that is not set
+            label = f"{env_name} (not set)"                                  # never shown: every reader skips a key that is not set
         slots.append((env_name, tag, label))
     return slots
 

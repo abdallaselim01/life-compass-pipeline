@@ -88,7 +88,7 @@ def test_the_palette_is_neutral_plus_three_meanings_and_passes_the_wcag_contrast
 
 # ---- the kind of a failed run ------------------------------------------------------------------------------------------
 QUOTA_FIRST = "listen[1] failed on gemini-4-hydrogen: 429 RESOURCE_EXHAUSTED quota exceeded"
-CUT_LAST = ("استخراج المبادئ (extract) could not run: extract[1]: all models failed: the reply was cut short, "
+CUT_LAST = ("Extract principles (extract) could not run: extract[1]: all models failed: the reply was cut short, "
             "finish_reason=MAX_TOKENS (0 characters received before the cut) [thoughts_token_count=65536]")
 
 
@@ -107,19 +107,19 @@ def test_without_a_could_not_run_line_the_last_failure_line_counts(db):
 def test_a_cut_reply_with_nothing_written_says_so():
     e = status.explain_error("extract[1]: all models failed: the reply was cut short, finish_reason=MAX_TOKENS "
                              "(0 characters received before the cut) [thoughts_token_count=65536]")
-    assert e["kind"] == "model_empty" and "ولا حرف" in e["ar"] and "65,536 توكن من 65,536" in e["ar"]
+    assert e["kind"] == "model_empty" and "nothing came out" in e["ar"] and "65,536 tokens of 65,536" in e["ar"]
 
 
 def test_a_cut_reply_with_a_part_written_does_not_claim_nothing_was_written():
     e = status.explain_error("extract: finish_reason=MAX_TOKENS (230 characters received before the cut) [thoughts_token_count=65451]")
-    assert e["kind"] == "model_empty" and "230" in e["ar"] and "ولا حرف" not in e["ar"] and "ما بيتخزّنش" in e["ar"]
+    assert e["kind"] == "model_empty" and "230" in e["ar"] and "nothing came out" not in e["ar"] and "never stored" in e["ar"]
 
 
 def test_another_finish_reason_is_named_and_an_empty_reply_is_its_own_text():
     blocked = status.explain_error("extract: finish_reason=PROHIBITED_CONTENT")
-    assert blocked["kind"] == "model_empty" and "PROHIBITED_CONTENT" in blocked["ar"] and "يفكّر" not in blocked["ar"]
+    assert blocked["kind"] == "model_empty" and "PROHIBITED_CONTENT" in blocked["ar"] and "kept thinking" not in blocked["ar"]
     empty = status.explain_error("domain: empty response from the model")
-    assert empty["kind"] == "model_empty" and "رد فاضي" in empty["ar"] and "يفكّر" not in empty["ar"]
+    assert empty["kind"] == "model_empty" and "empty reply" in empty["ar"] and "kept thinking" not in empty["ar"]
 
 
 # ---- which key and model a waiting request went to ---------------------------------------------------------------------
@@ -210,13 +210,13 @@ def test_the_page_lists_what_was_given_up_unless_it_was_done_since(db):
     store.record_abandoned("vidCANCELLED", "ملغي", "video", 36, "503 UNAVAILABLE", "extract")
     store.record_abandoned("vidREDONE000", "اتعمل تاني", "video", 36, "503 UNAVAILABLE", "extract")
     store.record_abandoned("vidREQUEUED0", "رجع الطابور", "video", 36, "503 UNAVAILABLE", "extract")
-    store.record_abandoned("vidSUPPL0000", "ناقص خطوات", "supplementary", 36, "supplementary: models still failing", "ربط الصور بالمبادئ")
+    store.record_abandoned("vidSUPPL0000", "ناقص خطوات", "supplementary", 36, "supplementary: models still failing", "image matching بالمبادئ")
     store.mark_video_processed("vidREDONE000", "u", "اتعمل تاني", 3, True)
     store.mark_video_processed("vidSUPPL0000", "u", "ناقص خطوات", 3, True)       # processed, but its extra steps were never done: still shown
     store.save_pending_retry("vidREQUEUED0", "u", "رجع الطابور", "extract", "{}", "", "503 UNAVAILABLE")
     shown = {r["video_id"]: r for r in status._abandoned(now)}
     assert set(shown) == {"vidCANCELLED", "vidSUPPL0000"}
-    assert shown["vidCANCELLED"]["reason"]["kind"] == "google_busy" and shown["vidSUPPL0000"]["note"] == "ربط الصور بالمبادئ"
+    assert shown["vidCANCELLED"]["reason"]["kind"] == "google_busy" and shown["vidSUPPL0000"]["note"] == "image matching بالمبادئ"
     rows = store.get_abandoned()
     rows[0]["at"] = (now - timedelta(days=15)).isoformat(timespec="seconds")
     store.set_setting("abandoned_work", json.dumps(rows, ensure_ascii=False))
@@ -286,7 +286,7 @@ def test_a_video_with_no_counted_attempt_is_due_at_once_and_one_with_attempts_wa
     with store._connect() as conn:
         conn.execute("UPDATE pending_retries SET last_attempt_at = ?", (datetime.now().isoformat(),))
     (v,) = status._videos(datetime.now(), None)
-    assert v["next_seconds"] is None and "أقل من دقيقتين" in v["next_ar"]          # retry_pending retries a row with 0 attempts immediately
+    assert v["next_seconds"] is None and "under 2 minutes" in v["next_ar"]          # retry_pending retries a row with 0 attempts immediately
     with store._connect() as conn:
         conn.execute("UPDATE pending_retries SET attempts = 1, stage = 'supplementary'")
     (v,) = status._videos(datetime.now(), None)
@@ -361,7 +361,7 @@ def test_an_image_matching_request_is_the_match_step_not_the_domain_step_before_
 
 
 def test_the_page_explains_the_failure_before_a_retry_and_collapses_the_technical_text():
-    for needle in ("المحاولة اللي قبلها اتقطعت بسبب", "OPEN_RAW", "مرات ورا بعض", "(!cur||cur===v.stage)"):
+    for needle in ("The previous attempt stopped because", "OPEN_RAW", "times in a row", "(!cur||cur===v.stage)"):
         assert needle in status.PAGE_HTML, needle
 
 
@@ -469,7 +469,7 @@ def test_work_that_no_queue_row_explains_is_shown_as_background_work(db, monkeyp
     path = db / "logs" / f"{datetime.now().strftime('%Y%m%d')}_221800.log"
     path.write_text("=== run started now ===\nurl=domain stage refresh\n[+ 1.0s] MODEL CALL [domain[1]] kind=json\n", encoding="utf-8")
     got = status._background(now, set())
-    assert got and got["label"] == "تحديث تصنيف المجال للفيديوهات القديمة"
+    assert got and got["label"] == "refreshing domain classification of old videos"
     assert status._background(now, {"zzzzzzzzzzz"}) is not None                # an id that is not in the log does not hide it
     path.write_text(path.read_text(encoding="utf-8") + "=== run finished: ok (x) (total 1.0s) ===\n", encoding="utf-8")
     assert status._background(now, set()) is None                               # finished: history
@@ -483,7 +483,7 @@ def test_work_that_no_queue_row_explains_is_shown_as_background_work(db, monkeyp
 
 def test_the_page_notices_that_it_stopped_updating(db):
     html = status.PAGE_HTML
-    for needle in ("visibilitychange", "AbortController", "main.old", "الصفحة مش بتتحدّث", "LAST_OK", "INFLIGHT"):
+    for needle in ("visibilitychange", "AbortController", "main.old", "the page is not updating", "LAST_OK", "INFLIGHT"):
         assert needle in html, needle
     assert "background" in status.collect()
 

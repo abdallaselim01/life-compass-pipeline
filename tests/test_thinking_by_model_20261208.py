@@ -1,4 +1,4 @@
-"""The thinking level follows the model (user decision 2026-12-08: every setting at the highest level possible): Hydrogen is sent XHIGH
+"""The thinking level follows the model (design decision 2026-12-08: every setting at the highest level possible): Hydrogen is sent XHIGH
 (live probe 2026-12-08: it accepted it; gemini-3.8-flash answered HTTP 400 "not supported"), every other model HIGH. A model that
 refuses the level it is given is sent the same call again at HIGH and is remembered; any other error goes on up untouched."""
 import types as pytypes

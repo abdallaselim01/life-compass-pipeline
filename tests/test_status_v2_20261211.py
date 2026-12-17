@@ -55,7 +55,7 @@ RETRY = "queued for retry (listen)"
 # ---- the reason --------------------------------------------------------------------------------------------------------
 def test_youtube_asking_for_a_sign_in_is_its_own_reason_and_a_dns_failure_stays_a_network_one():
     e = status.explain_error(COOKIES)
-    assert e["kind"] == "youtube" and "ما وصلش لجوجل" in e["ar"] and "سبب غير معروف" not in e["ar"]
+    assert e["kind"] == "youtube" and "Nothing reached Google" in e["ar"] and "do not know" not in e["ar"]
     assert status.explain_error(DNS)["kind"] == "network"
     assert status.explain_error("503 UNAVAILABLE")["kind"] == "google_busy"          # the old rules keep their order and meaning
 

@@ -31,11 +31,11 @@ _NOISE = re.compile(r"^(RUN ENVIRONMENT|google-genai=|env |file |<<<<<< (?!TRACE
                     r"EXTRACT input|url=|\d+\. \[|--- |STORE: image_matches)")
 _CACHE: dict = {}
 
-_CTX_AR = {"extract": "الاستخراج", "listen": "التفريغ", "domain": "تصنيف المجال", "match_principles_to_images": "ربط الصور",
-           "caption_standalone_image": "وصف الصور", "match": "ربط الصور", "caption": "وصف الصور"}
-_KIND_SHORT = {"google_busy": "جوجل مشغولة (503)", "model_empty": "الرد اتقطع أو جه فاضي", "timeout": "المهلة خلصت",
-               "network": "انقطاع في الاتصال", "quota": "الحصة خلصت", "youtube": "يوتيوب طلب تسجيل دخول", "telegram": "تيليجرام",
-               "other": "سبب غير معروف للقواعد (نصه تحت)"}
+_CTX_AR = {"extract": "extraction", "listen": "transcription", "domain": "domain classification", "match_principles_to_images": "image matching",
+           "caption_standalone_image": "image captioning", "match": "image matching", "caption": "image captioning"}
+_KIND_SHORT = {"google_busy": "Google is busy (503)", "model_empty": "the reply was cut off or empty", "timeout": "timed out",
+               "network": "connection dropped", "quota": "quota used up", "youtube": "YouTube asked for sign-in", "telegram": "Telegram",
+               "other": "cause unknown to the rules (text below)"}
 
 
 def _i(text: str) -> str:
@@ -51,9 +51,9 @@ def _short(err: str) -> tuple:
     """(short Arabic label, kind) of an error text; the same kinds status.explain_error gives, so the feed and the cards agree."""
     from . import status
     if "10054" in err:
-        return f"الشبكة قفلت الاتصال ({_i('WinError 10054')})", "network"
+        return f"the network closed the connection ({_i('WinError 10054')})", "network"
     if "no models were attempted" in err:
-        return "ولا موديل اتجرّب في المحاولة دي", "no_model"
+        return "no model was tried in this attempt", "no_model"
     kind = status.explain_error(err)["kind"]
     return _KIND_SHORT.get(kind, kind), kind
 
@@ -70,91 +70,91 @@ def _translate(body: str, line: str, ts: float) -> dict | None:
         return None
     m = re.match(r"MODEL CALL \[(.+)\] kind=(\S+)", body)
     if m:
-        return _event(ts, "info", "call", f"بدأ نداء للموديل: {_ctx(m.group(1))}", line)
+        return _event(ts, "info", "call", f"model call started: {_ctx(m.group(1))}", line)
     m = re.match(r"ATTEMPT OK \[(.+)\] model=(\S+) took=([\d.]+)s", body)
     if m:
-        return _event(ts, "ok", "attempt_ok", f"رد الموديل {m.group(2)} نجح بعد {m.group(3)} ثانية ({_ctx(m.group(1))})", line)
+        return _event(ts, "ok", "attempt_ok", f"model {m.group(2)} replied successfully after {m.group(3)} s ({_ctx(m.group(1))})", line)
     m = re.match(r"ATTEMPT FAILED \[(.+)\] model=(\S+?): (.*)$", body)
     if m:
         short, kind = _short(m.group(3))
-        return _event(ts, "attention", "attempt_failed:" + kind, f"فشل طلب {_ctx(m.group(1))} على {m.group(2)}: {short}", line)
+        return _event(ts, "attention", "attempt_failed:" + kind, f"{_ctx(m.group(1))} request on {m.group(2)} failed: {short}", line)
     m = re.match(r"ATTEMPT NOT COUNTED \[(.+)\] model=(\S+)", body)
     if m:
-        return _event(ts, "attention", "attempt_not_counted", f"محاولة فشلت وما اتحسبتش ({_ctx(m.group(1))} على {m.group(2)})", line)
+        return _event(ts, "attention", "attempt_not_counted", f"attempt failed and was not counted ({_ctx(m.group(1))} on {m.group(2)})", line)
     m = re.match(r"ATTEMPT SKIPPED \[(.+)\] model=(\S+?): ", body)
     if m:
-        return _event(ts, "info", "attempt_skipped", f"اتخطّى {m.group(2)} من غير ما يبعت طلب ({_ctx(m.group(1))})", line)
+        return _event(ts, "info", "attempt_skipped", f"skipped {m.group(2)} without sending a request ({_ctx(m.group(1))})", line)
     m = re.match(r"ATTEMPT \[(.+)\] model=(\S+) ", body)
     if m:
-        return _event(ts, "info", "attempt", f"الطلب اتبعت للموديل {m.group(2)} ({_ctx(m.group(1))})", line)
+        return _event(ts, "info", "attempt", f"request sent to model {m.group(2)} ({_ctx(m.group(1))})", line)
     m = re.match(r"WAIT LIMIT \[(.+)\] kind=\S+ limit=(\d+)s", body)
     if m:
-        return _event(ts, "info", "wait_limit", f"أقصى انتظار لرد الموديل: {m.group(2)} ثانية ({_ctx(m.group(1))})", line)
+        return _event(ts, "info", "wait_limit", f"longest wait for the model reply: {m.group(2)} s ({_ctx(m.group(1))})", line)
     m = re.match(r"STAGE (\w+) FAILED after ([\d.]+)s: (.*)$", body)
     if m:
         short, kind = _short(m.group(3))
-        return _event(ts, "attention", "stage_failed:" + kind, f"مرحلة {_ctx(m.group(1))} فشلت بعد {m.group(2)} ثانية: {short}", line)
+        return _event(ts, "attention", "stage_failed:" + kind, f"stage {_ctx(m.group(1))} failed after {m.group(2)} s: {short}", line)
     m = re.match(r"STAGE (\w+) finished in ([\d.]+)s", body)
     if m:
-        return _event(ts, "ok", "stage_finished", f"مرحلة {_ctx(m.group(1))} خلصت في {m.group(2)} ثانية", line)
+        return _event(ts, "ok", "stage_finished", f"stage {_ctx(m.group(1))} finished in {m.group(2)} s", line)
     m = re.match(r"STAGE (\w+) start", body)
     if m:
-        return _event(ts, "info", "stage_start", f"بدأت مرحلة {_ctx(m.group(1))}", line)
+        return _event(ts, "info", "stage_start", f"stage started: {_ctx(m.group(1))}", line)
     m = re.match(r"THINKING LEVEL \[(\S+)\] (\w+)", body)
     if m:
-        return _event(ts, "info", "thinking_level", f"مستوى التفكير للموديل {m.group(1)}: {m.group(2)}", line)
+        return _event(ts, "info", "thinking_level", f"thinking level for model {m.group(1)}: {m.group(2)}", line)
     m = re.match(r"-> Resuming video .* from stage '(\w+)' \(attempt (\d+)/(\d+)\)", body)
     if m:
-        return _event(ts, "info", "resume", f"بيكمّل الفيديو من مرحلة {_ctx(m.group(1))} (المحاولة {m.group(2)} من {m.group(3)})", line)
+        return _event(ts, "info", "resume", f"resuming the video from stage {_ctx(m.group(1))} (attempt {m.group(2)} of {m.group(3)})", line)
     m = re.search(r"quota hit on the (previous|main) key -- trying the whole chain once on key (.*?) \(", body)
     if m:
-        which = "المفتاح اللي قبله" if m.group(1) == "previous" else "المفتاح الأساسي"
-        return _event(ts, "attention", "quota_key", f"الحصة خلصت على {which}، بيجرّب {m.group(2)}", line)
+        which = "the previous key" if m.group(1) == "previous" else "the main key"
+        return _event(ts, "attention", "quota_key", f"quota used up on {which}, trying {m.group(2)}", line)
     if "quota hit on the" in body:
-        return _event(ts, "attention", "quota_key", "الحصة خلصت على مفتاح، السيستم بيجرّب مفتاح تاني", line)
+        return _event(ts, "attention", "quota_key", "quota used up on a key, the system is trying another key", line)
     m = re.match(r"~ (.+?): no connection to Google \((\w+)\); trying again in (\d+)s", body)
     if m:
-        return _event(ts, "attention", "no_connection", f"مفيش اتصال بجوجل ({_i(m.group(2))}) أثناء {_ctx(m.group(1))}، هيعيد بعد "
-                      f"{m.group(3)} ثانية (من غير ما يصرف حصة)", line)
+        return _event(ts, "attention", "no_connection", f"no connection to Google ({_i(m.group(2))}) during {_ctx(m.group(1))}, retrying after "
+                      f"{m.group(3)} s (without spending quota)", line)
     if body.startswith("~ "):
-        return _event(ts, "attention", "retry", "السيستم بيعيد محاولة (نصها تحت)", line)
+        return _event(ts, "attention", "retry", "the system is retrying (text below)", line)
     m = re.match(r"<<<<<< TRACEBACK \[.+\].*\((\d+) chars\)", body)
     if m:
-        ev = _event(ts, "info", "traceback", f"تتبّع الخطأ اتسجّل ({m.group(1)} حرف). آخر سطر فيه تحت.", line)
+        ev = _event(ts, "info", "traceback", f"error traceback logged ({m.group(1)} characters). Its last line is below.", line)
         ev["tb"] = True
         return ev
     m = re.match(r"MODEL RESPONSE \[(.+)\] model=(\S+) first_piece_s=([\d.]+) pieces=(\d+) total_s=([\d.]+)", body)
     if m:
-        return _event(ts, "info", "response", f"الموديل {m.group(2)} رد: أول جزء بعد {float(m.group(3)):.0f} ثانية، والرد كله بعد "
-                      f"{float(m.group(5)):.0f} ثانية ({_ctx(m.group(1))})", line)
+        return _event(ts, "info", "response", f"model {m.group(2)} replied: first part after {float(m.group(3)):.0f} s, full reply after "
+                      f"{float(m.group(5)):.0f} s ({_ctx(m.group(1))})", line)
     m = re.match(r"PARSE \[(.+)\] model=(\S+) schema=\S+: (.*)$", body)
     if m:
         good = m.group(3).startswith("ok")
         return _event(ts, "info" if good else "attention", "parse" if good else "parse_failed",
-                      f"الرد اتفهم ({_ctx(m.group(1))}): {_i(m.group(3))}" if good else f"الرد ما اتفهمش ({_ctx(m.group(1))})", line)
+                      f"reply understood ({_ctx(m.group(1))}): {_i(m.group(3))}" if good else f"reply not understood ({_ctx(m.group(1))})", line)
     m = re.match(r"Added (\d+) new principles, skipped (\d+) duplicates", body)
     if m:
-        return _event(ts, "ok", "added", f"أضاف {m.group(1)} مبدأ جديد وتخطّى {m.group(2)} مكرر", line)
+        return _event(ts, "ok", "added", f"added {m.group(1)} new principles and skipped {m.group(2)} duplicates", line)
     m = re.match(r"STORE: video marked processed: added=(\d+)", body)
     if m:
-        return _event(ts, "ok", "processed", f"الفيديو اتعلّم إنه اتعالج (اتضاف {m.group(1)} مبدأ)", line)
+        return _event(ts, "ok", "processed", f"video marked as processed ({m.group(1)} principles added)", line)
     if body.startswith("TELEGRAM"):
-        return _event(ts, "info", "telegram", "إرسال لتيليجرام (نصه تحت)", line)
+        return _event(ts, "info", "telegram", "sending to Telegram (text below)", line)
     if (re.match(r"x .* (failed on |could not run:)", body) or re.match(r"\(.*already known daily-exhausted", body)
             or re.match(r"trying \S+ \.\.\.$", body) or re.match(r"\S+: first piece after ", body)
             or re.match(r"STORE: (stage fingerprint|principle id=\d+ linked)", body)):
         return None            # repeats another line (ATTEMPT FAILED / STAGE FAILED / ATTEMPT SKIPPED / ATTEMPT / MODEL RESPONSE) or is bookkeeping
     m = re.match(r"\(.*?: (\S+) used its daily budget of (\d+) requests", body)
     if m:
-        return _event(ts, "attention", "daily_budget", f"الموديل {m.group(1)} خلّص ميزانيته اليومية ({m.group(2)} طلب)، بيتخطّاه لحد تصفير الحصة "
-                      f"(من غير طلب)", line)
+        return _event(ts, "attention", "daily_budget", f"model {m.group(1)} used its daily budget ({m.group(2)} requests), skipping it until the quota resets "
+                      f"(no request sent)", line)
     if body.startswith("x "):
         short, kind = _short(body[2:])
-        return _event(ts, "attention", "x:" + kind, f"خطوة فشلت: {short}", line)
+        return _event(ts, "attention", "x:" + kind, f"a step failed: {short}", line)
     if body.startswith("! "):
         w = status.explain_warning(body[2:])
         return _event(ts, "attention", "warning", w["ar"], line)
-    return _event(ts, "info", "line", "سطر من اللوج (نصه تحت)", line)
+    return _event(ts, "info", "line", "a log line (text below)", line)
 
 
 def parse_log(path: Path) -> list:
@@ -190,14 +190,14 @@ def parse_log(path: Path) -> list:
                 start_ts = last_ts = datetime.fromisoformat(m.group(1)).timestamp()
             except ValueError:
                 pass
-            events.append(_event(start_ts, "info", "run_started", "تشغيلة جديدة بدأت", line))
+            events.append(_event(start_ts, "info", "run_started", "a new run started", line))
             continue
         m = _FINISHED.match(line)
         if m:
             ts = start_ts + float(m.group(2)) if m.group(2) else last_ts
             ok = m.group(1).startswith("ok")
             events.append(_event(ts, "ok" if ok else "attention", "run_finished_ok" if ok else "run_finished",
-                                 "التشغيلة خلّصت: " + _i(m.group(1)), line))
+                                 "run finished: " + _i(m.group(1)), line))
             continue
         m = _LINE.match(line)
         if not m:
@@ -210,7 +210,7 @@ def parse_log(path: Path) -> list:
                 events[-1].update(store_n=events[-1]["store_n"] + 1, raw=line[:RAW_LIMIT], ts=ts,
                                   at=datetime.fromtimestamp(ts).isoformat(timespec="seconds"))
             else:
-                ev = _event(ts, "ok", "stored", "خزّن مبدأ", line)
+                ev = _event(ts, "ok", "stored", "stored a principle", line)
                 ev["store_n"] = 1
                 events.append(ev)
             continue
@@ -225,7 +225,7 @@ def parse_log(path: Path) -> list:
     for e in events:
         n = e.pop("store_n", None)
         if n:
-            e["ar"] = "خزّن مبدأ واحد في قاعدة البيانات" if n == 1 else f"خزّن {n} مبدأ في قاعدة البيانات"
+            e["ar"] = "stored one principle in the database" if n == 1 else f"stored {n} principles in the database"
     _CACHE[str(path)] = (sig, events)
     return events
 

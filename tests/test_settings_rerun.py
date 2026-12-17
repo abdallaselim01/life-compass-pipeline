@@ -241,7 +241,7 @@ def test_a_changed_setting_of_listen_redoes_every_stage_and_tells_the_user_why(e
     assert pipeline.process_video(URL, log=quiet).message == "Already processed -- skipped."
 
 
-# ---- the model is part of the stage fingerprint (user decision 2026-12-11) -------------------------------------------
+# ---- the model is part of the stage fingerprint (design decision 2026-12-11) -------------------------------------------
 def test_a_newer_model_of_the_family_changes_every_stage_fingerprint_and_the_plan_redoes_from_listen(monkeypatch):
     monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
     before_settings = {s: llm.settings_fp(s) for s in llm.STAGES}

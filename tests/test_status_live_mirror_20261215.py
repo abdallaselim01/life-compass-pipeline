@@ -52,9 +52,9 @@ def test_the_log_becomes_events_and_nothing_unknown_is_dropped(tmp_path):
 def test_a_traceback_is_one_event_whose_raw_text_is_the_exception_and_the_store_lines_fold(tmp_path):
     ev = status_events.parse_log(_log(tmp_path, "20261215_130001.log", RUN))
     tbs = [e for e in ev if e["kind"] == "traceback"]
-    assert len(tbs) == 1 and "60 حرف" in tbs[0]["ar"] and tbs[0]["raw"] == "ConnectionResetError: [WinError 10054] connection reset"
+    assert len(tbs) == 1 and "60 characters" in tbs[0]["ar"] and tbs[0]["raw"] == "ConnectionResetError: [WinError 10054] connection reset"
     stored = [e for e in ev if e["kind"] == "stored"]
-    assert len(stored) == 1 and "2 مبدأ" in stored[0]["ar"]                                      # two STORE lines (and the link line) = one event
+    assert len(stored) == 1 and "2 principles" in stored[0]["ar"]                                      # two STORE lines (and the link line) = one event
 
 
 def test_times_come_from_the_run_start_and_the_finished_line_uses_its_total(tmp_path):
@@ -92,12 +92,12 @@ def test_the_same_fault_five_times_in_a_row_is_said_at_the_top_and_red_only_when
         return {"videos": [{"video_id": "v", "state": "waiting", "repeat": status._repeat(_hist(*[kind] * n))}]}
     assert status.REPEAT_ACTION_COUNT == 5
     red = status.overall(answer("busy", 5))
-    assert red["level"] == "attention" and "5 مرات ورا بعض" in red["ar"]
+    assert red["level"] == "attention" and "5 times in a row" in red["ar"]
     assert "((" not in red["ar"] and "))" not in red["ar"]                      # no bracket inside a bracket
-    assert "مفيش حاجة مطلوبة منك" in red["ar"] and "محتاج تدخّلك" not in red["ar"]   # a 503 heals itself: the page does not ask the user to act
+    assert "nothing is needed from you" in red["ar"] and "Needs your action" not in red["ar"]   # a 503 heals itself: the page does not ask the user to act
     assert status.overall(answer("youtube", 5))["level"] == "action"
-    assert "محتاج تدخّلك" in status.overall(answer("youtube", 5))["ar"]       # a fault only the user can fix does
-    assert "مرات ورا بعض" not in status.overall(answer("busy", 4))["ar"]
+    assert "Needs your action" in status.overall(answer("youtube", 5))["ar"]       # a fault only the user can fix does
+    assert "times in a row" not in status.overall(answer("busy", 4))["ar"]
 
 
 def test_collect_carries_the_threshold_and_no_event_feed_any_more():
@@ -108,8 +108,8 @@ def test_collect_carries_the_threshold_and_no_event_feed_any_more():
 
 def test_every_part_is_always_on_the_page_nothing_is_hidden_when_it_is_normal():
     html = status.PAGE_HTML
-    for needle in ('id="conn"', 'id="health"', "function connUpdate", "ES_STATE", "مفيش مشاكل مفتوحة",
-                   "تخلّى عنها): مفيش حاجة", "مفيش مهام خلفية", "مفيش فيديوهات خلّصت", "مفيش فيديو في الـ pipeline دلوقتي", "STEPS_AR"):
+    for needle in ('id="conn"', 'id="health"', "function connUpdate", "ES_STATE", "no open problems",
+                   "(the system gave up): nothing", "No background tasks", "No finished videos", "No video in the pipeline right now", "STEPS_AR"):
         assert needle in html, needle
     for hidden in ('$("tasksbox").style.display', '$("recentbox").style.display', '$("abandonedbox").style.display'):
         assert hidden not in html, hidden
@@ -142,7 +142,7 @@ def test_the_history_has_one_entry_per_attempt_with_its_kind_and_the_first_of_ea
     assert [a["kind"] for a in h["attempts"] if a["kind"] != "gap"] == ["cut", "busy", "ok"]
     assert [bool(a.get("run_start")) for a in h["attempts"] if a["kind"] != "gap"] == [True, False, True]
     assert h["attempt_counts"] == {"cut": 1, "busy": 1, "ok": 1} and h["attempts_total"] == 3
-    assert "الرد اتقطع" in h["attempts"][0]["ar"]
+    assert "cut off" in h["attempts"][0]["ar"]
 
 
 def test_a_sent_request_with_no_answer_is_running_and_a_run_that_sent_nothing_is_none(tmp_path, monkeypatch):
@@ -167,8 +167,8 @@ def test_the_strip_shows_only_the_newest_attempts_but_the_counts_are_over_all_of
 def test_the_token_cut_warning_says_the_level_the_log_really_says():
     same = status.explain_warning("Extract: the reply was cut at the token limit (cut #1); asking again at the same level.")["ar"]
     high = status.explain_warning("Extract: the reply was cut at the token limit (cut #2); asking again at HIGH.")["ar"]
-    assert "بنفس مستوى التفكير" in same and " the " not in same
-    assert "بمستوى التفكير HIGH" in high
+    assert "at the same thinking level" in same and "at thinking level" not in same
+    assert "at thinking level HIGH" in high
 
 
 def test_the_card_puts_the_attempt_history_first_and_says_each_thing_once():
@@ -177,23 +177,23 @@ def test_the_card_puts_the_attempt_history_first_and_says_each_thing_once():
     assert card.index("history(v)") < card.index("waitBox(v)")                       # the history is right under the stage chart
     assert card.count("history(v)") == 1
     assert "rp.count<(d.repeat_threshold||5)" in card                                # the hero carries the red sentence, the card does not repeat it
-    assert "idleRun" in card and card.count("آخر تشغيلة") == 1                        # one line about the last run, not two
+    assert "idleRun" in card and card.count("last run, ") == 1                        # one line about the last run, not two
 
 
 def test_the_legend_draws_a_zero_hollow_and_the_quota_squares_say_what_the_fill_means():
     html = status.PAGE_HTML
     assert '"lgi "+(cnt[k]?"nz":"z")' in html and ".lgi.z .sq{background:transparent" in html and ".lgi.nz{" in html
-    assert "الجزء المملوء في كل مربع = المستخدم من الحد اليومي" in html
+    assert "The filled part of each square = used share" in html
 
 def test_the_healthy_sections_are_one_line_each_and_open_into_their_card_only_with_something_to_say():
     html = status.PAGE_HTML
-    assert '<h2>الفحص الدوري' not in html and '<h2>اتلغت أو ما اتكملتش' not in html                  # no heading + card for "nothing here"
-    assert 'el("div","line1","✓ الفحص الدوري (كل ساعة): مفيش مشاكل مفتوحة.")' in html
-    assert 'el("div","line1","✓ اتلغت أو ما اتكملتش (السيستم تخلّى عنها): مفيش حاجة.")' in html
+    assert '<h2>Periodic check' not in html and '<h2>Dropped or incomplete' not in html                  # no heading + card for "nothing here"
+    assert 'el("div","line1","✓ Periodic check (hourly): no open problems.")' in html
+    assert 'el("div","line1","✓ Dropped or incomplete (the system gave up): nothing.")' in html
     assert 'hb.className=hl.length?"card":""' in html and ".line1{font-size:14px" in html          # 13px is the floor of the standard
 
 
 def test_the_attempt_strip_is_short_and_says_the_time_it_covers():
     assert status.ATTEMPT_SHOW == 30
     html = status.PAGE_HTML
-    assert "الشريط ده من " in html and "العدّ تحت على كل المحاولات" in html
+    assert "This strip runs from " in html and "The counts below cover all attempts" in html

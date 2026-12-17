@@ -809,12 +809,12 @@ _SCHEMA_ENABLED = os.environ.get("GEMINI_USE_STRUCTURED_OUTPUT", "0") == "1"
 # gemini-3.6-flash and gemini-3.8-flash both take thinking_level HIGH and a 65,536-token output limit (Google's model pages).
 _MAX_OUTPUT_TOKENS = 65536
 
-# The highest thinking level each model family accepts (user decision 2026-12-08: every setting at the highest level possible).
+# The highest thinking level each model family accepts (design decision 2026-12-08: every setting at the highest level possible).
 # Live probe 2026-12-08: gemini-4-hydrogen accepted XHIGH; gemini-3.8-flash answered HTTP 400 "Thinking level XHIGH is not supported for
 # this model". A family that is not listed keeps HIGH. If a model refuses the level it is given anyway, call_with_model_thinking sends the
 # same call again at HIGH and remembers the refusal for the rest of the process, so a wrong entry here fails no call.
 _THINKING_LEVEL_BY_FAMILY = {"hydrogen": "XHIGH"}
-# A stage's own level beats its family's (user decision 2026-12-11, "نفذ 1"): listen is verbatim transcription, and on Hydrogen at XHIGH every reply
+# A stage's own level beats its family's (design decision 2026-12-11): listen is verbatim transcription, and on Hydrogen at XHIGH every reply
 # that reached us (4 of 4 on 2026-12-11) was cut with no text because the thinking alone used the whole 65,536-token output limit
 # (thoughts_token_count 65,537-65,540), while the 3 listens before XHIGH finished in 94-202 s. The other stages keep their family's level.
 _THINKING_LEVEL_BY_STAGE = {"listen": "HIGH"}
@@ -849,7 +849,7 @@ _IMAGE_STAGES = ("match", "caption")          # stages whose request carries the
 
 def request_settings(stage: str | None = None) -> dict:
     """The API settings of one stage, as plain values. Everything in here changes what the model answers, and that includes WHICH
-    model answers (user decision 2026-12-11, once every stage runs on the model family only): "model" is the model the stage asks
+    model answers (design decision 2026-12-11, once every stage runs on the model family only): "model" is the model the stage asks
     first (stage_primary_model), so a newer Hydrogen redoes a video when it is sent for processing again. Not in here, on purpose: the
     timeouts, the key and the pause between attempts -- they protect the run, they do not change the answer.
     temperature / top_p / top_k are not sent at all (deprecated)."""
@@ -1339,7 +1339,7 @@ def generate_json(prompt: str, schema, *, system: str | None = None, context: st
             timeout=timeout or _MODEL_TIMEOUT_SECONDS,
         )
     except Exception as e:
-        if partial:             # 2026-12-12 (user decision): a cut reply is NEVER used as the answer, so the video is queued and retried
+        if partial:             # 2026-12-12 (design decision): a cut reply is NEVER used as the answer, so the video is queued and retried
             n_cut, model_name, _unused = max(partial, key=lambda entry: entry[0])
             log(f"    {context}: no model finished its answer -- the {n_cut} finished item(s) of the cut reply of {model_name} are NOT used; the stage is queued for retry")
             _detail(f"PARTIAL [{context}] NOT used: {n_cut} item(s) from the cut reply of {model_name} (every model failed: {e})")

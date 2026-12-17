@@ -84,4 +84,4 @@ def test_the_stage_comes_from_the_real_log_format(db):
 
 def test_the_503_reason_says_nothing_was_processed():
     ar = status.explain_error("503 UNAVAILABLE")["ar"]
-    assert ar.startswith("جوجل مشغولة") and "مفيش معالجة" in ar
+    assert ar.startswith("Google is busy") and "nothing was processed" in ar

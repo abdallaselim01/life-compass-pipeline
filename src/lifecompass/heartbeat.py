@@ -22,10 +22,10 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 # task -> (name shown on the page, how often Task Scheduler starts it, in seconds). Mirrors windows_config/scheduled_tasks/*.xml
 # (<Interval>); tests/test_status_v3_20261212.py compares the two, so a changed schedule cannot silently leave the page wrong.
 TASKS = {
-    "retry_pending": ("إعادة المحاولة", 60),
-    "watchdog": ("مراقب الـ listener", 300),
-    "resurface": ("الإرسال العشوائي", 3600),
-    "health_check": ("الفحص الصحي", 3600),
+    "retry_pending": ("retry pending", 60),
+    "watchdog": ("listener watchdog", 300),
+    "resurface": ("random resurfacing", 3600),
+    "health_check": ("health check", 3600),
 }
 
 STALE_AFTER_PERIODS = 3          # a task is late once it has not started for this many periods ...

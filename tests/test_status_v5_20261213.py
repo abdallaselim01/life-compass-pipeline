@@ -14,7 +14,7 @@ KEYS_SHUT = [{"full": True}, {"full": True}]
 
 
 def _video(state="running", **kw):
-    return {"state": state, "reason": {"kind": "running"}, "steps": [{"key": "extract", "ar": "استخراج المبادئ", "state": "current"}], **kw}
+    return {"state": state, "reason": {"kind": "running"}, "steps": [{"key": "extract", "ar": "Extract principles", "state": "current"}], **kw}
 
 
 # ---- the sentence at the top -------------------------------------------------------------------------------------------
@@ -24,7 +24,7 @@ def test_nothing_going_on_is_green():
 
 def test_a_video_being_processed_is_neutral_not_a_colour_because_it_is_normal():
     o = status.overall({"videos": [_video()], "quota": {"keys": KEYS_OPEN}})
-    assert o["level"] == "running" and "استخراج المبادئ" in o["ar"]
+    assert o["level"] == "running" and "Extract principles" in o["ar"]
 
 
 def test_background_work_alone_is_running_too():
@@ -33,15 +33,15 @@ def test_background_work_alone_is_running_too():
 
 def test_a_video_waiting_for_a_retry_is_yellow_because_the_system_recovers_by_itself():
     o = status.overall({"videos": [_video("waiting", reason={"kind": "google_busy"})], "quota": {"keys": KEYS_OPEN}})
-    assert o["level"] == "attention" and "جوجل مشغولة" in o["ar"]
+    assert o["level"] == "attention" and "Google is busy" in o["ar"]
     assert status.overall({"videos": [_video("interrupted")]})["level"] == "attention"
 
 
 def test_the_quota_used_up_is_yellow_never_red():
     waiting = status.overall({"videos": [_video("waiting")], "quota": {"keys": KEYS_SHUT}})
-    assert waiting["level"] == "attention" and "الحصة" in waiting["ar"]
+    assert waiting["level"] == "attention" and "quota" in waiting["ar"]
     idle = status.overall({"quota": {"keys": KEYS_SHUT}})
-    assert idle["level"] == "attention" and "الحصة" in idle["ar"]
+    assert idle["level"] == "attention" and "quota" in idle["ar"]
     assert status.overall({"quota": {"keys": KEYS_OPEN, "blocked_until": "2026-12-14T10:02"}})["level"] == "attention"
 
 
@@ -52,16 +52,16 @@ def test_a_running_video_that_waits_longer_than_ever_before_is_yellow():
 
 
 def test_a_late_task_is_yellow_and_all_of_them_late_says_the_machine_was_asleep():
-    one = status.overall({"tasks": [{"state": "ok", "ar": "أ"}, {"state": "stale", "ar": "مراقب الـ listener"}]})
-    assert one["level"] == "attention" and "مراقب الـ listener" in one["ar"]
+    one = status.overall({"tasks": [{"state": "ok", "ar": "أ"}, {"state": "stale", "ar": "listener watchdog"}]})
+    assert one["level"] == "attention" and "listener watchdog" in one["ar"]
     every = status.overall({"tasks": [{"state": "stale", "ar": "أ"}, {"state": "stale", "ar": "ب"}]})
-    assert every["level"] == "attention" and "نايم" in every["ar"]
+    assert every["level"] == "attention" and "asleep" in every["ar"]
 
 
 def test_red_is_only_for_what_the_system_cannot_fix_itself():
-    health = status.overall({"health": ["مفتاح تيليجرام اتقفل: لازم تجدّده."], "videos": [_video("waiting")]})
-    assert health["level"] == "action" and "مفتاح تيليجرام" in health["ar"]
-    assert "مشكلة تانية" in status.overall({"health": ["أ", "ب"]})["ar"]
+    health = status.overall({"health": ["مفتاح Telegram اتقفل: لازم تجدّده."], "videos": [_video("waiting")]})
+    assert health["level"] == "action" and "مفتاح Telegram" in health["ar"]
+    assert "more problem" in status.overall({"health": ["أ", "ب"]})["ar"]
     lost = status.overall({"abandoned": [{"kind": "video"}, {"kind": "deliver"}]})
     assert lost["level"] == "action" and "2" in lost["ar"]
 
@@ -93,13 +93,13 @@ def test_every_level_has_its_own_shape_beside_its_colour():
 
 def test_a_waiting_video_shows_a_countdown_bar_and_the_name_of_what_it_waits_for():
     html = status.PAGE_HTML
-    assert "next_total_seconds" in html and "المحاولة الجاية" in html and "مستني رد جوجل" in html
-    assert "الخط = أطول طلب نجح قبل كده" in html                                     # the marker on the bar is named, not left to guess
+    assert "next_total_seconds" in html and "Next attempt" in html and "Waiting for Google" in html
+    assert "line = longest successful request so far" in html                                     # the marker on the bar is named, not left to guess
 
 
 def test_nothing_is_only_in_a_tooltip_except_extras():
     html = status.PAGE_HTML
-    assert "الحد اليومي لكل مفتاح" in html and html.count(".title=") <= 4           # the four tooltips are extras (video id, per-key detail, the budget's origin, a square's time)
+    assert "The daily limit per key" in html and html.count(".title=") <= 4           # the four tooltips are extras (video id, per-key detail, the budget's origin, a square's time)
     assert 'class="foot"' in html
 
 
@@ -118,7 +118,7 @@ def test_every_bar_of_time_fills_up_as_the_time_passes():
 
 def test_a_failed_attempt_is_told_from_a_good_one_by_a_shape_not_by_colour_alone():
     # WCAG 1.4.1 for the attempt strip: every kind of attempt has its own mark, a failure is never only a colour
-    for mark in ('const AT_GLYPH={ok:"✓",', 'cut:"✂"', 'busy:"503"', 'net:"نت"', 'timeout:"⏱"', 'quota:"حصة"', 'running:"▶"'):
+    for mark in ('const AT_GLYPH={ok:"✓",', 'cut:"✂"', 'busy:"503"', 'net:"net"', 'timeout:"⏱"', 'quota:"cap"', 'running:"▶"'):
         assert mark in status.PAGE_HTML, mark
 
 

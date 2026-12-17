@@ -33,8 +33,8 @@ LOGS_DIR = PROJECT_ROOT / "logs"
 DATA_DIR = PROJECT_ROOT / "data"
 
 # the steps a video goes through, in order (the same stage names the fingerprints use, plus the Telegram delivery)
-STEPS = (("listen", "تفريغ الصوت"), ("extract", "استخراج المبادئ"), ("domain", "تصنيف المجال"),
-         ("match", "ربط الصور"), ("caption", "وصف الصور"), ("deliver", "إرسال تيليجرام"))
+STEPS = (("listen", "Transcribe audio"), ("extract", "Extract principles"), ("domain", "Classify domain"),
+         ("match", "Match images"), ("caption", "Caption images"), ("deliver", "Send to Telegram"))
 _STEP_KEYS = [k for k, _ in STEPS]
 LIVE_LOG_WINDOW_SECONDS = 30 * 60        # a run log not touched for this long is not a run in progress
 HISTORY_RUNS = 60                        # how many of a video's latest runs the attempt strip shows
@@ -51,71 +51,71 @@ def explain_error(text: str | None) -> dict:
     low = raw.lower()
     cut = raw[:300]
     if not raw:
-        return {"kind": "other", "ar": "مفيش سبب مسجّل.", "raw": ""}
+        return {"kind": "other", "ar": "No reason recorded.", "raw": ""}
     if raw == store.RUNNING:
-        return {"kind": "running", "ar": "شغّال دلوقتي.", "raw": ""}
+        return {"kind": "running", "ar": "Running now.", "raw": ""}
     if "for the authentication" in low or "sign in to confirm" in low or "not a bot" in low or "--cookies" in low:
         return {"kind": "youtube", "raw": cut,
-                "ar": "يوتيوب طلب تسجيل دخول (cookies) قبل ما يدّي الصوت، فالتفريغ ما بدأش. الطلب ده ما وصلش لجوجل. بيتعاد لوحده."}
+                "ar": "YouTube asked for sign-in (cookies) before giving the audio, so transcription did not start. Nothing reached Google. It retries by itself."}
     if "503" in low or "unavailable" in low or "high demand" in low:
         return {"kind": "google_busy", "raw": cut,
-                "ar": "جوجل مشغولة (503): الموديل تحت ضغط من عندهم، مش عطل عندنا، ومفيش معالجة حصلت للفيديو في المحاولة دي. بيتعاد لوحده كل دقيقة تقريبًا."}
+                "ar": "Google is busy (503): the model is overloaded on their side, not a fault here, and nothing was processed in this attempt. It retries about every minute."}
     if "429" in low or "resource_exhausted" in low or "quota" in low:
         return {"kind": "quota", "raw": cut,
-                "ar": "حصة جوجل اليومية خلصت. بيكمّل لوحده بعد التصفير (منتصف الليل بتوقيت المحيط الهادي)."}
+                "ar": "The daily Google quota is used up. It continues by itself after the reset (midnight Pacific time)."}
     if "max_tokens" in low or "finish_reason" in low or "empty response" in low or "no text" in low:
         fr = re.search(r"finish_reason=([A-Za-z_]+)", raw)
         reason_name = fr.group(1).upper() if fr else ""
         if reason_name and reason_name not in ("MAX_TOKENS", "STOP"):           # Google stopped the reply for another reason (safety, policy ...)
             return {"kind": "model_empty", "raw": cut,
-                    "ar": f"جوجل وقّفت الرد قبل ما يخلص ({reason_name}). مش ضغط ولا نت. الرد الناقص ما بيتخزّنش ولا بيتنشر، وبيتعاد تاني."}
+                    "ar": f"Google stopped the reply before it finished ({reason_name}). Not load or network. A partial reply is never stored or published; it is retried."}
         thought = re.search(r"thoughts_token_count=(\d+)", raw)
         if "max_tokens" not in low and not thought:                                 # nothing says the thinking used the space up
             return {"kind": "model_empty", "raw": cut,
-                    "ar": "الموديل رد برد فاضي من غير ما يكتب حاجة. مش ضغط من جوجل ولا مشكلة نت. المحاولة دي ضاعت من الحصة، وبيتعاد تاني."}
-        used = f" ({int(thought.group(1)):,} توكن من {_output_limit():,})" if thought else ""
+                    "ar": "The model returned an empty reply. Not Google load or a network problem. This attempt used quota; it is retried."}
+        used = f" ({int(thought.group(1)):,} tokens of {_output_limit():,})" if thought else ""
         received = re.search(r"\((\d+) characters? received", raw)
         got = int(received.group(1)) if received else 0
         if got:                                                                     # a part of the reply arrived before the cut
-            body = (f"الموديل فضل يفكّر{used} لحد ما المساحة المسموحة له خلصت، فكتب جزء بس من الرد ({got:,} حرف) واتقطع. "
-                    "الرد الناقص ما بيتخزّنش ولا بيتنشر.")
+            body = (f"The model kept thinking{used} until its allowed space ran out, so it wrote only part of the reply ({got:,} characters) and was cut off. "
+                    "A partial reply is never stored or published.")
         else:
-            body = f"الموديل فضل يفكّر لحد ما استهلك كل المساحة المسموحة له{used} قبل ما يكتب أي رد، فمطلعش ولا حرف."
+            body = f"The model kept thinking until it used all its allowed space{used} before writing any reply, so nothing came out."
         return {"kind": "model_empty", "raw": cut,
-                "ar": body + " ده مش ضغط من جوجل ولا مشكلة نت. المحاولة دي ضاعت من الحصة، وبيتعاد تاني."}
+                "ar": body + " This is not Google load or a network problem. This attempt used quota; it is retried."}
     if "timed out" in low or "timeout" in low or "deadline" in low:
-        return {"kind": "timeout", "raw": cut, "ar": "الطلب اتأخر أكتر من المهلة واتقطع. بيتعاد تاني."}
+        return {"kind": "timeout", "raw": cut, "ar": "The request exceeded the time limit and was cut off. It is retried."}
     if any(w in low for w in ("getaddrinfo", "connecterror", "connection", "network", "winerror", "ssl", "name resolution")):
         return {"kind": "network", "raw": cut,
-                "ar": "مشكلة اتصال بالنت. مش بتتحسب محاولة، وبيتعاد لوحده."}
+                "ar": "Network connection problem. It does not count as an attempt and retries by itself."}
     if "telegram" in low:
-        return {"kind": "telegram", "raw": cut, "ar": "تيليجرام ما استلمش الرسالة. بتتبعت لوحدها بعد كده."}
-    return {"kind": "other", "raw": cut, "ar": "سبب غير معروف للقواعد دي. النص الأصلي تحت."}
+        return {"kind": "telegram", "raw": cut, "ar": "Telegram did not receive the message. It is sent again later."}
+    return {"kind": "other", "raw": cut, "ar": "A cause these rules do not know. The original text is below."}
 
 
 # the quality notes a run writes into its log (lines marked "!"), said in plain Arabic. `level` is "handled" (the system dealt with it
 # itself, the run went on) or "attention" (something was left out or worth a look); `show_raw` puts the original line under it, in its own
 # left-to-right block, for what the rules do not fully explain. The raw English line is never mixed into the right-to-left text.
 def _level_ar(word: str) -> str:
-    return "بنفس مستوى التفكير" if word == "the same level" else f"بمستوى التفكير {word}"
+    return "at the same thinking level" if word == "the same level" else f"at thinking level {word}"
 
 
 _WARNING_RULES = (
     (re.compile(r"Extract: the reply was cut at the token limit even at (\w+) \(cut #(\d+)\)"), "attention",
-     lambda m: f"الرد اتقطع عند حد التوكن حتى بمستوى التفكير {m.group(1)} (المرة {m.group(2)}). الفيديو مستني في طابور الإعادة.", False),
+     lambda m: f"The reply hit the token limit even at thinking level {m.group(1)} (time {m.group(2)}). The video is waiting in the retry queue.", False),
     (re.compile(r"Extract: the reply was cut at the token limit \(cut #(\d+)\); asking again at (the same level|\w+)"), "handled",
-     lambda m: f"الرد اتقطع عند حد التوكن (المرة {m.group(1)})، فالسيستم أعاد الطلب {_level_ar(m.group(2))} لوحده وكمّل.", False),
+     lambda m: f"The reply hit the token limit (time {m.group(1)}), so the system repeated the request {_level_ar(m.group(2))} and carried on.", False),
     (re.compile(r"Extract item (\d+) was left out"), "attention",
-     lambda m: f"المبدأ رقم {m.group(1)} اتشال لأن كلماته مش موجودة في التفريغ بالنص.", False),
+     lambda m: f"Principle {m.group(1)} was dropped because its words are not in the transcript verbatim.", False),
     (re.compile(r"far less speech than expected"), "attention",
-     lambda m: "الكلام اللي رجع أقل بكتير من المتوقع لطول التسجيل (اتسجّل بس، ما اتعالجش).", False),
+     lambda m: "Far less text came back than the recording length suggests (logged only, not acted on).", False),
     (re.compile(r"only (\d+) words/min"), "attention",
-     lambda m: f"رجع {m.group(1)} كلمة في الدقيقة بس، ويستاهل نظرة (اتسجّل بس).", False),
+     lambda m: f"Only {m.group(1)} words per minute came back; worth a look (logged only).", False),
     (re.compile(r"the reply had no text lines"), "handled",
-     lambda m: "التفريغ رجع من غير سطور نصية، فالسيستم أعاد الطلب لوحده.", False),
+     lambda m: "The transcript came back without text lines, so the system repeated the request.", False),
     (re.compile(r"caption the model wrote is not from the transcript"), "attention",
-     lambda m: "الوصف اللي كتبه الموديل مش من التفريغ، فما اتخزّنش.", False),
-    (re.compile(r"Telegram", re.I), "attention", lambda m: "مشكلة في الإرسال لتيليجرام (التفاصيل تحت).", True),
+     lambda m: "The caption the model wrote is not from the transcript, so it was not stored.", False),
+    (re.compile(r"Telegram", re.I), "attention", lambda m: "Problem sending to Telegram (details below).", True),
 )
 
 
@@ -127,7 +127,7 @@ def explain_warning(line: str | None) -> dict:
         m = rx.search(raw)
         if m:
             return {"ar": build(m), "level": level, "raw": raw[:300], "show_raw": show_raw}
-    return {"ar": "تنبيه من اللوج (نصه الأصلي تحت).", "level": "attention", "raw": raw[:300], "show_raw": True}
+    return {"ar": "A warning from the log (original text below).", "level": "attention", "raw": raw[:300], "show_raw": True}
 
 
 def _minute_iso(ts: float) -> str:
@@ -296,8 +296,8 @@ def _steps(stage: str, payload: dict, current: str | None) -> list:
 
 
 # ---------------------------------------------------------------- the attempt history (from the run logs, read only)
-RUN_KINDS = {"ok": "نجاح", "partial": "خلّص ناقص (بيتعاد)", "busy": "جوجل مشغولة (503)", "thinking": "تفكير زايد (MAX_TOKENS)",
-             "net": "النت أو مهلة", "youtube": "يوتيوب طلب تسجيل دخول", "quota": "الحصة", "other": "سبب تاني", "running": "جاري دلوقتي"}
+RUN_KINDS = {"ok": "success", "partial": "finished partially (retrying)", "busy": "Google busy (503)", "thinking": "over-thinking (MAX_TOKENS)",
+             "net": "network or timeout", "youtube": "YouTube sign-in", "quota": "quota", "other": "other cause", "running": "running now"}
 _KIND_OF_REASON = {"google_busy": "busy", "model_empty": "thinking", "network": "net", "timeout": "net", "youtube": "youtube",
                    "quota": "quota"}
 _RUN_CACHE: dict = {}          # log path -> ((mtime, size), info): a finished log never changes, so it is read once, not every 5 seconds
@@ -368,9 +368,9 @@ def _attempts_of(info: dict, open_run: bool) -> list:
         elif k == "attempt_skipped":
             pending = None
     if open_run and pending is not None:
-        out.append({"at": pending["at"], "kind": "running", "ar": "الطلب اتبعت وما رجعش رد لسه"})
+        out.append({"at": pending["at"], "kind": "running", "ar": "request sent, no reply yet"})
     if not out and info["finished"] and info["kind"] not in ("ok", "partial"):
-        out.append({"at": info["start"].isoformat(timespec="seconds"), "kind": "none", "ar": "التشغيلة وقفت قبل ما تبعت أي طلب للموديل"})
+        out.append({"at": info["start"].isoformat(timespec="seconds"), "kind": "none", "ar": "the run stopped before sending any request to the model"})
     if out:
         out[0]["run_start"] = True
     return out
@@ -463,7 +463,7 @@ def _run_is_backed(live: dict, video_id: str) -> bool:
     return live["log_age_seconds"] < ACTIVE_LOG_SECONDS or _retry_task_alive()
 
 
-_BACKGROUND_AR = {"domain stage refresh": "تحديث تصنيف المجال للفيديوهات القديمة"}
+_BACKGROUND_AR = {"domain stage refresh": "refreshing domain classification of old videos"}
 
 
 def _background(now_ts: float, busy_ids: set) -> dict | None:
@@ -489,7 +489,7 @@ def _background(now_ts: float, busy_ids: set) -> dict | None:
                 continue
             label = (re.search(r"^url=(.*)$", text, re.M) or [None, ""])[1].strip()
             started = datetime.strptime(path.stem[:15], "%Y%m%d_%H%M%S").timestamp()
-            return {"label": _BACKGROUND_AR.get(label, label or "شغل خلفي"), "seconds": max(0, int(now_ts - started))}
+            return {"label": _BACKGROUND_AR.get(label, label or "background work"), "seconds": max(0, int(now_ts - started))}
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -516,12 +516,12 @@ REPEAT_ACTION_COUNT = 5     # the same fault in this many runs in a row is said 
 
 
 _REPEAT_TAIL = {
-    "busy": "الغلط من جوجل مش من عندنا، ومفيش حاجة مطلوبة منك: السيستم بيعيد لوحده.",
-    "thinking": "الرد بيتقطع عند حد التوكن والسيستم بيعيد لوحده، ومفيش حاجة مطلوبة منك.",
-    "net": "ده انقطاع في النت أو مهلة، ومفيش حاجة مطلوبة منك غير إن النت يفضل شغال.",
-    "quota": "الحصة خلصت: الفيديو بيستنى التصفير، ومفيش حاجة مطلوبة منك.",
-    "youtube": "يوتيوب طالب تسجيل دخول: راجع سبب الفشل في كارت الفيديو.",
-    "other": "السبب مش معروف للقواعد: راجع التفاصيل التقنية في كارت الفيديو.",
+    "busy": "The fault is on Google’s side and nothing is needed from you: the system retries by itself.",
+    "thinking": "The reply hits the token limit and the system retries; nothing is needed from you.",
+    "net": "This is a network drop or timeout; just keep the internet connected.",
+    "quota": "Quota used up: the video waits for the reset; nothing is needed from you.",
+    "youtube": "YouTube wants a sign-in: check the failure reason on the video card.",
+    "other": "Cause unknown to the rules: check the technical details on the video card.",
 }
 _REPEAT_NEEDS_YOU = ("youtube", "other")
 
@@ -577,7 +577,7 @@ def _videos(now: datetime, quota_until: float | None) -> list:
         reason = explain_error(p.last_error)
         if interrupted:
             reason = {"kind": "other", "raw": "",
-                      "ar": "الشغل اتقطع (ريستارت أو الجهاز نام). مهمة الإعادة هتكمّله لوحدها خلال دقايق."}
+                      "ar": "The work was interrupted (restart or sleep). The retry task will finish it within minutes."}
         state = "running" if running else ("interrupted" if interrupted else "waiting")
         since_attempt = _age_seconds(p.last_attempt_at, now)
         delay = _retry_delay(p.stage, p.attempts)
@@ -585,12 +585,12 @@ def _videos(now: datetime, quota_until: float | None) -> list:
         if state == "running":
             next_ar = ""
         elif quota_until and quota_until > time.time():
-            next_ar = "هتكمّل بعد تصفير الحصة الساعة " + datetime.fromtimestamp(quota_until).strftime("%H:%M")
+            next_ar = "Continues after the quota reset at " + datetime.fromtimestamp(quota_until).strftime("%H:%M")
         elif since_attempt is None or since_attempt >= delay:
-            next_ar = "المحاولة الجاية في أقل من دقيقتين"
+            next_ar = "Next attempt in under 2 minutes"
         else:
             next_seconds = int(delay - since_attempt)
-            next_ar = f"المحاولة الجاية بعد حوالي {next_seconds} ثانية"
+            next_ar = f"Next attempt in about {next_seconds} s"
         attempt = (live or {}).get("attempt") or {}
         current = (live or {}).get("stage")
         hist = _history(p.video_id, time.time(), _queued_at(p))
@@ -750,8 +750,8 @@ def _health() -> list:
 def _dur_ar(seconds: float) -> str:
     n = int(seconds // 60)
     if n < 1:
-        return "أقل من دقيقة"
-    return "دقيقة" if n == 1 else ("دقيقتين" if n == 2 else f"{n} {'دقايق' if n <= 10 else 'دقيقة'}")
+        return "less than a minute"
+    return "1 minute" if n == 1 else ("2 minutes" if n == 2 else f"{n} minutes")
 
 
 def _waiting_now(videos: list) -> dict | None:
@@ -766,8 +766,8 @@ def _waiting_now(videos: list) -> dict | None:
         repeated = (rp.get("count") or 0) >= REPEAT_ACTION_COUNT and not rp.get("needs_you")
         if not (slow or repeated):
             continue
-        return {"level": "attention", "ar": f"مستني رد جوجل من {_dur_ar(waited)}. مفيش حاجة مطلوبة منك.",
-                "sub": f"قبلها: {rp['ar']}، {rp['count']} مرات ورا بعض" if repeated else ""}
+        return {"level": "attention", "ar": f"Waiting for Google for {_dur_ar(waited)}. Nothing is needed from you.",
+                "sub": f"before that: {rp['ar']}, {rp['count']} times in a row" if repeated else ""}
     return None
 
 
@@ -781,11 +781,11 @@ def overall(answer: dict) -> dict:
     try:
         health = answer.get("health") or []
         if health:
-            more = "" if len(health) == 1 else (" (وفي مشكلة تانية)" if len(health) == 2 else f" (وفي {len(health) - 1} مشاكل تانية)")
-            return {"level": "action", "ar": "محتاج تدخّلك: " + str(health[0]) + more}
+            more = "" if len(health) == 1 else (" (and 1 more problem)" if len(health) == 2 else f" (and {len(health) - 1} more problems)")
+            return {"level": "action", "ar": "Needs your action: " + str(health[0]) + more}
         lost = answer.get("abandoned") or []
         if lost:
-            return {"level": "action", "ar": f"محتاج تدخّلك: السيستم تخلّى عن {len(lost)} شغل (التفاصيل تحت)."}
+            return {"level": "action", "ar": f"Needs your action: the system gave up on {len(lost)} jobs (details below)."}
         videos = answer.get("videos") or []
         repeated = [v for v in videos if ((v.get("repeat") or {}).get("count") or 0) >= REPEAT_ACTION_COUNT]
         current = _waiting_now(videos)
@@ -793,39 +793,39 @@ def overall(answer: dict) -> dict:
             return current
         if repeated:
             rp = repeated[0]["repeat"]
-            return {"level": "action" if rp.get("needs_you") else "attention", "ar": f"{'محتاج تدخّلك: ' if rp.get('needs_you') else ''}نفس العطل: {rp['ar']} اتكرر {rp['count']} مرات ورا بعض. {rp.get('tail', '')}"}
+            return {"level": "action" if rp.get("needs_you") else "attention", "ar": f"{'Needs your action: ' if rp.get('needs_you') else ''}Same fault: {rp['ar']} repeated {rp['count']} times in a row. {rp.get('tail', '')}"}
         quota = answer.get("quota") or {}
         keys = quota.get("keys") or []
         quota_shut = bool(quota.get("blocked_until")) or (bool(keys) and all(k.get("full") for k in keys))
         waiting = [v for v in videos if v.get("state") != "running"]
         if waiting:
             if quota_shut:
-                return {"level": "attention", "ar": "واقف: الحصة اليومية خلصت، بيكمّل بعد التصفير."}
+                return {"level": "attention", "ar": "Paused: daily quota used up; continues after the reset."}
             if (waiting[0].get("reason") or {}).get("kind") == "google_busy":
-                return {"level": "attention", "ar": "واقف شوية: جوجل مشغولة، بيعيد لوحده."}
-            return {"level": "attention", "ar": "فيديو مستني إعادة المحاولة، بيكمّل لوحده."}
+                return {"level": "attention", "ar": "Paused: Google is busy; retrying by itself."}
+            return {"level": "attention", "ar": "A video is waiting to be retried; it continues by itself."}
         running = [v for v in videos if v.get("state") == "running"]
         if any(v.get("waiting_for_model") and v.get("wait_longest_seconds") and v.get("waiting_seconds")
                and v["waiting_seconds"] > v["wait_longest_seconds"] for v in running):
-            return {"level": "attention", "ar": "بيستنى رد جوجل أطول من أي مرة قبل كده."}
+            return {"level": "attention", "ar": "Waiting for Google longer than ever before."}
         if quota_shut:
-            return {"level": "attention", "ar": "كل مفاتيح الحصة وقفت، وأي فيديو جديد هيستنى التصفير."}
+            return {"level": "attention", "ar": "All quota keys are stopped; any new video waits for the reset."}
         tasks = answer.get("tasks") or []
         late = [t for t in tasks if t.get("state") == "stale"]
         if late:
             if len(late) == len(tasks):
-                return {"level": "attention", "ar": "كل المهام الخلفية متأخرة، غالبًا الجهاز كان نايم وهتكمّل لما يصحى."}
-            return {"level": "attention", "ar": f"مهمة «{late[0].get('ar')}» متأخرة عن ميعادها."}
+                return {"level": "attention", "ar": "All background tasks are late; the computer was probably asleep and they continue when it wakes."}
+            return {"level": "attention", "ar": f"Task “{late[0].get('ar')}” is overdue."}
         if running:
             v = running[0]
             step = next((s.get("ar") for s in v.get("steps") or [] if s.get("state") == "current"), "")
             if v.get("waiting_for_model"):
-                return {"level": "running", "ar": "بيشتغل على فيديو: مستني رد جوجل" + (f" ({step})" if step else "")}
-            return {"level": "running", "ar": "بيشتغل على فيديو دلوقتي" + (f": {step}" if step else "")}
+                return {"level": "running", "ar": "Working on a video: waiting for Google" + (f" ({step})" if step else "")}
+            return {"level": "running", "ar": "Working on a video now" + (f": {step}" if step else "")}
         bg = answer.get("background")
         if bg:
-            return {"level": "running", "ar": "شغل خلفي جاري: " + str(bg.get("label") or "")}
-        return {"level": "ok", "ar": "كل حاجة تمام، مفيش فيديو شغّال."}
+            return {"level": "running", "ar": "Background work running: " + str(bg.get("label") or "")}
+        return {"level": "ok", "ar": "All good; no video is running."}
     except Exception:  # noqa: BLE001 -- the sentence is a summary: whatever goes wrong, the page still gets its answer
         return {"level": "ok", "ar": ""}
 
@@ -907,12 +907,12 @@ def stream_events(write, interval: float = 0.5, push_every: float = 5.0, stop=la
 
 # ---------------------------------------------------------------- the page
 PAGE_HTML = """<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>حالة الـ pipeline</title>
+<title>Pipeline status</title>
 <style>
 :root{--bg:#f6f7f9;--card:#ffffff;--text:#1c2430;--mute:#4b5567;--line:#e3e7ee;--track:#e3e7ee;--ink:#475467;--ok:#17703f;--okbg:#e6f4ec;--warn:#9c5400;--warnbg:#fff1dc;--bad:#b42318;--badbg:#fde8e6}
 @media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212a;--text:#e8ecf2;--mute:#b3bdcb;--line:#2a323d;--track:#2a323d;--ink:#a9b4c4;--ok:#5fd195;--okbg:#17352a;--warn:#f0b35c;--warnbg:#3a2c14;--bad:#ff8a80;--badbg:#42201d}}
@@ -976,15 +976,15 @@ main.old>*:not(#hero):not(.foot){opacity:.45}
 </style>
 </head>
 <body><main>
-<h1>حالة الـ <bdi>pipeline</bdi><span id="conn" class="conn attention">⚠ بيتصل...</span></h1>
-<div id="hero" class="card hero">بحمّل...</div>
+<h1><bdi>Pipeline</bdi> status<span id="conn" class="conn attention">⚠ connecting...</span></h1>
+<div id="hero" class="card hero">Loading...</div>
 <div id="health"></div>
 <div id="warns"></div>
 <div id="videos"></div>
 <div id="abandonedbox"><div id="abandoned"></div></div>
-<h2>الحصة النهارده</h2><div id="quota" class="card"></div>
-<div id="tasksbox"><h2>المهام الخلفية</h2><div id="tasks" class="card"></div></div>
-<div id="recentbox"><h2>آخر الفيديوهات</h2><div id="recent" class="card"></div></div>
+<h2>Today’s quota</h2><div id="quota" class="card"></div>
+<div id="tasksbox"><h2>Background tasks</h2><div id="tasks" class="card"></div></div>
+<div id="recentbox"><h2>Recent videos</h2><div id="recent" class="card"></div></div>
 <div id="errors"></div>
 <div class="foot" id="foot"></div>
 </main>
@@ -996,19 +996,19 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 function plural(n,one,two,few,many){if(n===1)return one;if(n===2)return two;if(n>=3&&n<=10)return n+" "+few;return n+" "+many}
 function dur(s){
   if(s==null)return"-";s=Math.max(0,Math.round(s));
-  if(s<60)return plural(s,"ثانية","ثانيتين","ثواني","ثانية");
+  if(s<60)return plural(s,"1 second","2 seconds","seconds","seconds");
   const m=Math.floor(s/60);
-  if(m<60)return plural(m,"دقيقة","دقيقتين","دقايق","دقيقة");
-  const h=Math.floor(m/60),r=m%60,hs=plural(h,"ساعة","ساعتين","ساعات","ساعة");
-  return r?hs+" و"+plural(r,"دقيقة","دقيقتين","دقايق","دقيقة"):hs
+  if(m<60)return plural(m,"1 minute","2 minutes","minutes","minutes");
+  const h=Math.floor(m/60),r=m%60,hs=plural(h,"1 hour","2 hours","hours","hours");
+  return r?hs+" "+plural(r,"1 minute","2 minutes","minutes","minutes"):hs
 }
-function ago(s){return s==null?"-":"من "+dur(s)}
-function clock(iso_){try{return new Date(iso_).toLocaleString("ar-EG-u-nu-latn",{hour:"2-digit",minute:"2-digit",day:"numeric",month:"short"})}catch(e){return iso_||""}}
-function hm(ms){try{return new Date(ms).toLocaleTimeString("ar-EG-u-nu-latn",{hour:"2-digit",minute:"2-digit"})}catch(e){return""}}
+function ago(s){return s==null?"-":dur(s)+" ago"}
+function clock(iso_){try{return new Date(iso_).toLocaleString("en-GB",{hour:"2-digit",minute:"2-digit",day:"numeric",month:"short"})}catch(e){return iso_||""}}
+function hm(ms){try{return new Date(ms).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}catch(e){return""}}
 const FLOW=[["listen"],["extract"],["domain","match","caption"],["deliver"]];
-const STEPS_AR=[["listen","تفريغ الصوت"],["extract","استخراج المبادئ"],["domain","تصنيف المجال"],["match","ربط الصور"],["caption","وصف الصور"],["deliver","إرسال تيليجرام"]];
-const AT_GLYPH={ok:"✓",cut:"✂",busy:"503",net:"نت",timeout:"⏱",quota:"حصة",youtube:"YT",other:"؟",none:"∅",running:"▶"};
-const AT_NAME={ok:"نجح",cut:"الرد اتقطع عند max tokens",busy:"جوجل مشغولة (503)",net:"انقطاع النت",timeout:"المهلة خلصت",quota:"الحصة",youtube:"يوتيوب طلب تسجيل دخول",other:"سبب تاني",none:"تشغيلة وقفت من غير طلب",running:"جاري دلوقتي"};
+const STEPS_AR=[["listen","Transcribe audio"],["extract","Extract principles"],["domain","Classify domain"],["match","Match images"],["caption","Caption images"],["deliver","Send to Telegram"]];
+const AT_GLYPH={ok:"✓",cut:"✂",busy:"503",net:"net",timeout:"⏱",quota:"cap",youtube:"YT",other:"?",none:"∅",running:"▶"};
+const AT_NAME={ok:"succeeded",cut:"reply cut off at max tokens",busy:"Google busy (503)",net:"network drop",timeout:"timed out",quota:"quota",youtube:"YouTube sign-in",other:"other cause",none:"run stopped before a request",running:"running now"};
 function atCls(k){return k==="ok"?"ok":(k==="running"?"run":"bad")}
 const GL={ok:"✓",running:"▶",attention:"⚠",action:"✕"};
 function paint(e){
@@ -1046,19 +1046,19 @@ function flow(v){
 function waitDetail(v){
   if(!v.waiting_for_model)return"";
   let s="";
-  if(v.wait_model)s+=" · على "+(v.wait_key||"مفتاح")+" · "+v.wait_model;
+  if(v.wait_model)s+=" · on "+(v.wait_key||"key")+" · "+v.wait_model;
   return s
 }
 function waitBox(v){
   if(!v.waiting_for_model||v.waiting_seconds==null||!v.wait_limit_seconds)return null;
   const lim=v.wait_limit_seconds,cur=Math.min(v.waiting_seconds,lim),lng=v.wait_longest_seconds,slow=slowWait(v);
   const box=el("div","meter"+(slow?" warn":""));
-  const head=el("div","mh");head.append(el("span",null,"مستني رد جوجل"),el("span","sub","من "+dur(v.waiting_seconds)+" · الحد "+dur(lim)));
+  const head=el("div","mh");head.append(el("span",null,"Waiting for Google"),el("span","sub","for "+dur(v.waiting_seconds)+" · limit "+dur(lim)));
   const bar=el("div","trk"),i=document.createElement("i");i.style.width=Math.min(100,100*cur/lim)+"%";bar.append(i);
   if(lng){const m=document.createElement("b");m.style.insetInlineStart=Math.min(100,100*lng/lim)+"%";bar.append(m)}
   box.append(head,bar);
   const cap=[];
-  if(lng)cap.push("الخط = أطول طلب نجح قبل كده ("+dur(lng)+")"+(slow?" · ده أبطأ منه":""));
+  if(lng)cap.push("line = longest successful request so far ("+dur(lng)+")"+(slow?" · this one is slower":""));
   const wd=waitDetail(v).replace(/^ · /,"");if(wd)cap.push(wd);
   if(cap.length)box.append(el("div","sub",cap.join(" · ")));
   return box
@@ -1067,8 +1067,8 @@ function nextBox(v){
   if(v.state==="running")return null;
   const box=el("div","meter");
   if(v.next_seconds!=null&&v.next_total_seconds){
-    const h=el("div","mh");h.append(el("span",null,"المحاولة الجاية"));
-    const sp=el("span","sub");tick1(sp,v.next_seconds,"بعد ","down","في أقل من دقيقتين");h.append(sp);
+    const h=el("div","mh");h.append(el("span",null,"Next attempt"));
+    const sp=el("span","sub");tick1(sp,v.next_seconds,"in ","down","in under 2 minutes");h.append(sp);
     const bar=el("div","trk"),i=document.createElement("i");i.style.width=Math.max(2,Math.min(100,100*(1-v.next_seconds/v.next_total_seconds)))+"%";bar.append(i);
     box.append(h,bar)
   }else if(v.next_ar)box.append(el("div","sub",v.next_ar));
@@ -1077,33 +1077,33 @@ function nextBox(v){
 }
 function history(v){
   const h=v.history||{},at=h.attempts||[],shown=at.filter(a=>a.kind!=="gap").length;
-  const box=fold("h:"+v.video_id,el("span",null,"سجل المحاولات ("+(h.attempts_total||0)+")"));box.classList.add("hist");
-  box.append(el("div","sub","كل مربع محاولة على الموديل (الأقدم من اليمين للأحدث)"+(h.attempts_total>shown?" · آخر "+shown+" من "+h.attempts_total:"")));
+  const box=fold("h:"+v.video_id,el("span",null,"Attempt history ("+(h.attempts_total||0)+")"));box.classList.add("hist");
+  box.append(el("div","sub","Each square is one model attempt (oldest on the left)"+(h.attempts_total>shown?" · last "+shown+" of "+h.attempts_total:"")));
   const strip=el("div","strip");
   at.forEach(a=>{
-    if(a.kind==="gap"){strip.append(el("span","gap","⏸ "+dur(a.minutes*60)+" من غير تشغيل"));return}
+    if(a.kind==="gap"){strip.append(el("span","gap","⏸ "+dur(a.minutes*60)+" with no run"));return}
     if(a.run_start&&strip.children.length)strip.append(el("span","rsep"));
-    const q=el("span","sq h-"+atCls(a.kind),AT_GLYPH[a.kind]||"؟");q.title=clock(a.at)+" · "+a.ar;strip.append(q)
+    const q=el("span","sq h-"+atCls(a.kind),AT_GLYPH[a.kind]||"?");q.title=clock(a.at)+" · "+a.ar;strip.append(q)
   });
   box.append(strip);
   if(shown>1){const t0=at.find(a=>a.kind!=="gap").at,t1=[...at].reverse().find(a=>a.kind!=="gap").at,span=(Date.parse(t1)-Date.parse(t0))/1000;
-    box.append(el("div","sub","الشريط ده من "+clock(t0)+" لحد "+clock(t1)+(span>=60?" (مدة "+dur(span)+")":"")+". العدّ تحت على كل المحاولات ("+h.attempts_total+").")) }
-  if(!h.attempts_total)box.append(el("div","sub","مفيش محاولات مسجّلة للفيديو ده لسه."));
+    box.append(el("div","sub","This strip runs from "+clock(t0)+" to "+clock(t1)+(span>=60?" (span "+dur(span)+")":"")+". The counts below cover all attempts ("+h.attempts_total+").")) }
+  if(!h.attempts_total)box.append(el("div","sub","No attempts recorded for this video yet."));
   const cnt=h.attempt_counts||{},lg=el("div","lgd");
   Object.keys(AT_NAME).forEach(k=>{const it=el("span","lgi "+(cnt[k]?"nz":"z"));it.append(el("span","sq h-"+atCls(k),AT_GLYPH[k]),el("span",null,AT_NAME[k]+": "+(cnt[k]||0)));lg.append(it)});
   box.append(lg);
-  if(at.some(r=>r.kind==="gap"))box.append(el("div","hint","⏸ = مفيش أي تشغيلة في الفترة دي (غالبًا الجهاز كان نايم أو مقفول). الخط الرفيع بين مربعين = بداية تشغيلة جديدة."));
+  if(at.some(r=>r.kind==="gap"))box.append(el("div","hint","⏸ = no run during this period (the computer was probably asleep or off). A thin line between squares = a new run."));
   return box
 }
 let LAST_OK=0,LAST_D=null,INFLIGHT=false,ES_STATE="none";
 function connUpdate(){
   const c=$("conn");if(!c)return;
   const age=(Date.now()-LAST_OK)/1000;let lv,txt;
-  if(!LAST_OK){lv="attention";txt="⚠ بيتصل..."}
-  else if(age<=12&&ES_STATE==="open"){lv="ok";txt="✓ متصل لحظيًا"}
-  else if(age<=12){lv="attention";txt="⚠ مش لحظي: بيجيب الحالة كل كام ثانية"}
-  else if(age<=30){lv="attention";txt="⚠ مفيش رسالة من "+dur(Math.floor(age))}
-  else{lv="action";txt="✕ الاتصال مقطوع من "+dur(Math.floor(age))}
+  if(!LAST_OK){lv="attention";txt="⚠ connecting..."}
+  else if(age<=12&&ES_STATE==="open"){lv="ok";txt="✓ live"}
+  else if(age<=12){lv="attention";txt="⚠ not live: polling every few seconds"}
+  else if(age<=30){lv="attention";txt="⚠ no message for "+dur(Math.floor(age))}
+  else{lv="action";txt="✕ disconnected for "+dur(Math.floor(age))}
   c.className="conn "+lv;c.textContent=txt
 }
 setInterval(connUpdate,1000);
@@ -1112,7 +1112,7 @@ function foot(){
   const f=$("foot"),age=(Date.now()-LAST_OK)/1000,l=LAST_D.listener||{},old=age>20;
   f.className="foot"+(old?" stale":"");
   document.querySelector("main").classList.toggle("old",old);
-  f.textContent=(old?"⚠ الصفحة مش بتتحدّث: آخر تحديث ناجح ":"آخر تحديث ")+ago(Math.floor(age))+" ("+clock(LAST_D.now)+") · الـ listener شغّال"+(l.since_seconds!=null?" "+ago(l.since_seconds+age):"")+" · بيتحدّث لحظيًا";
+  f.textContent=(old?"⚠ the page is not updating: last successful update ":"last update ")+ago(Math.floor(age))+" ("+clock(LAST_D.now)+") · listener started"+(l.since_seconds!=null?" "+ago(l.since_seconds+age):"")+" · updates live";
 }
 setInterval(foot,1000);
 const OPEN_RAW=new Set();
@@ -1130,47 +1130,47 @@ function heroBox(level,text,sub){
 function render(d){
   const vids=d.videos||[],o=d.overall||{level:"ok",ar:""},bg=d.background;
   const wait=vids.find(v=>v.state!=="running");
-  heroBox(o.level,o.ar,o.sub?o.sub:bg&&vids.length?"شغل خلفي جاري: "+bg.label+" (من "+dur(bg.seconds)+")":((wait&&wait.next_ar)||""));
+  heroBox(o.level,o.ar,o.sub?o.sub:bg&&vids.length?"Background work running: "+bg.label+" (for "+dur(bg.seconds)+")":((wait&&wait.next_ar)||""));
   const hb=$("health");hb.replaceChildren();
   const hl=d.health||[];hb.className=hl.length?"card":"";
-  if(!hl.length)hb.append(el("div","line1","✓ الفحص الدوري (كل ساعة): مفيش مشاكل مفتوحة."));
-  else{hb.append(el("div","sub","الفحص الدوري (كل ساعة)"));hl.forEach(t=>hb.append(el("div","note bad","✕ محتاج تدخّلك: "+t)))}
+  if(!hl.length)hb.append(el("div","line1","✓ Periodic check (hourly): no open problems."));
+  else{hb.append(el("div","sub","Periodic check (hourly)"));hl.forEach(t=>hb.append(el("div","note bad","✕ needs your action: "+t)))}
   const tasks=d.tasks||[],retryLate=tasks.some(t=>t.key==="retry_pending"&&t.state==="stale");
   $("warns").replaceChildren();
   const box=$("videos");box.replaceChildren();
   vids.forEach(v=>{
     const c=el("div","card"),h=v.history||{},r=v.reason||{};
     const ttl=el("div","title",v.title||v.video_id);ttl.title=v.video_id;c.append(ttl);
-    const sub=el("div","sub",(v.attempts?"محاولات فاشلة: "+v.attempts+" · ":"")+"في الـ pipeline ");
-    tick1(sub,v.since_start_seconds,"من ");
+    const sub=el("div","sub",(v.attempts?"failed attempts: "+v.attempts+" · ":"")+"in the pipeline ");
+    tick1(sub,v.since_start_seconds,"for ");
     c.append(sub);
     c.append(flow(v));
-    if(v.steps.some(s=>["domain","match","caption"].includes(s.key)&&s.state!=="done"))c.append(el("div","sub","التلات خطوات في المربع المنقّط مستقلين: لو فشلوا بيتعادوا بعد الإرسال."));
+    if(v.steps.some(s=>["domain","match","caption"].includes(s.key)&&s.state!=="done"))c.append(el("div","sub","The three steps in the dotted box are independent: if they fail they are retried after delivery."));
     const hs=history(v);if(hs)c.append(hs);
     const wbx=waitBox(v);if(wbx)c.append(wbx);
     if(v.state!=="running"&&!(vids.length===1&&r.kind==="google_busy"))c.append(el("div","note warn","⚠ "+(r.ar||"")));
     const nb=nextBox(v);if(nb)c.append(nb);
-    if(v.state==="running"&&!v.waiting_for_model&&v.live_log_seconds!=null)c.append(el("div","sub","آخر نشاط "+ago(v.live_log_seconds)));
-    if(v.truth==="inferred")c.append(el("div","hint","الحالة دي مستنتجة من اللوج، مش مسجّلة من التشغيل نفسه."));
+    if(v.state==="running"&&!v.waiting_for_model&&v.live_log_seconds!=null)c.append(el("div","sub","last activity "+ago(v.live_log_seconds)));
+    if(v.truth==="inferred")c.append(el("div","hint","This state is inferred from the log, not recorded by the run itself."));
     const cur=(v.steps.find(s=>s.state==="current")||{}).key;
-    if(v.state==="running"&&v.attempts>0&&r.ar&&r.kind!=="running"&&!(r.kind==="google_busy"&&v.repeat&&v.repeat.count>=2)&&(!cur||cur===v.stage))c.append(el("div","hint","المحاولة اللي قبلها اتقطعت بسبب: "+r.ar.split(/[:.]/)[0]));
+    if(v.state==="running"&&v.attempts>0&&r.ar&&r.kind!=="running"&&!(r.kind==="google_busy"&&v.repeat&&v.repeat.count>=2)&&(!cur||cur===v.stage))c.append(el("div","hint","The previous attempt stopped because: "+r.ar.split(/[:.]/)[0]));
     const rp=v.repeat;
-    if(rp&&rp.count>=2&&rp.count<(d.repeat_threshold||5))c.append(el("div","note warn","⚠ نفس العطل: "+rp.ar+" اتكرر "+rp.count+" مرات ورا بعض. كل محاولة بتصرف طلب من حصة اليوم."));
+    if(rp&&rp.count>=2&&rp.count<(d.repeat_threshold||5))c.append(el("div","note warn","⚠ same fault: "+rp.ar+" repeated "+rp.count+" times in a row. Each attempt uses one request of today’s quota."));
     const idleRun=v.state==="waiting"&&h.last_run_seconds>600&&!(d.quota&&d.quota.blocked_until);
-    if(h.last_run_seconds!=null&&!idleRun&&!v.waiting_for_model){const lv=el("div","sub","آخر تشغيلة ");tick1(lv,h.last_run_seconds,"من ");lv.append(document.createTextNode(" ("+(h.last_run_ar||"")+")"));c.append(lv)}
-    if(v.state!=="running"&&retryLate)c.append(el("div","note warn","⚠ مهمة «إعادة المحاولة» واقفة، فالمحاولة الجاية مش هتحصل لحد ما ترجع تشتغل."));
-    if(idleRun)c.append(el("div","hint","مفيش تشغيلة جديدة من "+dur(h.last_run_seconds)+". لو الجهاز كان نايم ده طبيعي، والإعادة بتكمّل لما يصحى."));
+    if(h.last_run_seconds!=null&&!idleRun&&!v.waiting_for_model){const lv=el("div","sub","last run, ");tick1(lv,h.last_run_seconds,"age ");lv.append(document.createTextNode(" ("+(h.last_run_ar||"")+")"));c.append(lv)}
+    if(v.state!=="running"&&retryLate)c.append(el("div","note warn","⚠ The retry task is stopped, so the next attempt will not happen until it runs again."));
+    if(idleRun)c.append(el("div","hint","No new run for "+dur(h.last_run_seconds)+". If the computer was asleep this is normal; retries resume when it wakes."));
     if(r.raw){
       const dt=document.createElement("details");dt.className="more";dt.open=OPEN_RAW.has(v.video_id);
       dt.addEventListener("toggle",()=>{if(dt.open)OPEN_RAW.add(v.video_id);else OPEN_RAW.delete(v.video_id)});
-      dt.append(el("summary",null,"التفاصيل التقنية (للمرجع بس)"),el("div","raw",r.raw));c.append(dt)
+      dt.append(el("summary",null,"Technical details (for reference)"),el("div","raw",r.raw));c.append(dt)
     }
     box.append(c)
   });
   if(!vids.length){
-    const c=el("div","card");c.append(el("div","title","مفيش فيديو في الـ pipeline دلوقتي"));
+    const c=el("div","card");c.append(el("div","title","No video in the pipeline right now"));
     c.append(flow({state:"idle",steps:STEPS_AR.map(s=>({key:s[0],ar:s[1],state:"todo"}))}));
-    c.append(el("div","sub","دي المراحل اللي بيعدّي عليها أي فيديو. كلها رمادي لأن مفيش فيديو شغّال."));box.append(c)
+    c.append(el("div","sub","These are the stages every video goes through. They are grey because no video is running."));box.append(c)
   }
   const q=d.quota,qb=$("quota");qb.replaceChildren();qb.className="card";
   if(q){
@@ -1182,74 +1182,74 @@ function render(d){
     const hold=shut.map(k=>k.flagged_until).filter(Boolean).sort()[0];
     if(none)qb.className="card allshut";
     const head=el("div","qhead");
-    head.append(el("div","qbig"+(none||low?" w":""),String(left)),el("div",null,"من "+total+" طلب متبقي · "+open.length+" من "+keys.length+" مفاتيح متاحة"));
-    head.title="الحد اليومي لكل مفتاح ("+budget+") من إعدادات السيستم مش من جوجل. لو جوجل وقّفت مفتاح بيتعلّم موقوف حتى لو لسه تحت الحد.";
+    head.append(el("div","qbig"+(none||low?" w":""),String(left)),el("div",null,"of "+total+" requests left · "+open.length+" of "+keys.length+" keys available"));
+    head.title="The daily limit per key ("+budget+") comes from the system settings, not from Google. A key Google blocks is marked stopped even under the limit.";
     qb.append(head);
     const grid=el("div","keys");grid.style.gridTemplateColumns="repeat("+Math.max(1,keys.length)+",minmax(0,1fr))";
     keys.forEach((k,i)=>{
       const col=el("div"),cell=el("div","cell"),fill=document.createElement("b");
       fill.style.height=(k.full?100:Math.min(100,100*k.used/(k.budget||1)))+"%";cell.append(fill);
-      cell.title=Object.keys(k.models||{}).map(m=>m+": "+k.models[m]+" / "+k.budget).join(" · ")+(k.flagged_until?" · جوجل وقّفته لحد "+clock(k.flagged_until):"");
-      col.append(cell,el("div","klb",k.full?"موقوف":String(i+1)));grid.append(col)
+      cell.title=Object.keys(k.models||{}).map(m=>m+": "+k.models[m]+" / "+k.budget).join(" · ")+(k.flagged_until?" · blocked by Google until "+clock(k.flagged_until):"");
+      col.append(cell,el("div","klb",k.full?"off":String(i+1)));grid.append(col)
     });
     const total_bar=el("div","trk"),ti=document.createElement("i");ti.style.width=Math.max(0,Math.min(100,100*left/(total||1)))+"%";total_bar.append(ti);qb.append(total_bar);
-    const kd=fold("keys",el("span",null,"تفاصيل المفاتيح"),none||low||shut.length>0);qb.append(kd);
+    const kd=fold("keys",el("span",null,"Key details"),none||low||shut.length>0);qb.append(kd);
     kd.append(grid);
-    kd.append(el("div","hint","الجزء المملوء في كل مربع = المستخدم من الحد اليومي للمفتاح، والمربع الفاضي = ولا طلب اتصرف منه. المربع المليان المكتوب تحته «موقوف» = المفتاح واقف."));
-    if(none)qb.append(el("div","note warn","⚠ المفاتيح كلها واقفة"+(q.blocked_until?" لحد "+clock(q.blocked_until):(hold?" لحد "+clock(hold):""))+". أي فيديو جديد هيستنى التصفير."));
+    kd.append(el("div","hint","The filled part of each square = used share of that key’s daily limit; an empty square = no requests used. A full square labelled “off” = the key is stopped."));
+    if(none)qb.append(el("div","note warn","⚠ all keys are stopped"+(q.blocked_until?" until "+clock(q.blocked_until):(hold?" until "+clock(hold):""))+". Any new video waits for the reset."));
     else{
-      if(low)qb.append(el("div","note warn","⚠ فاضل "+(open.length===1?"مفتاح واحد":open.length+" مفاتيح")+" بس"));
-      if(shut.length)qb.append(el("div","sub","موقوف"+(hold?" لحد "+clock(hold):"")+": "+shut.map(name).join("، ")))
+      if(low)qb.append(el("div","note warn","⚠ only "+(open.length===1?"one key":open.length+" keys")+" left"));
+      if(shut.length)qb.append(el("div","sub","stopped"+(hold?" until "+clock(hold):"")+": "+shut.map(name).join(", ")))
     }
-    if((q.models||[]).length>1)kd.append(el("div","hint","الحصة بتتحسب لكل موديل على كل مفتاح ("+q.models.join("، ")+")"));
-    qb.append(el("div","sub","الحصة بتتصفّر بعد "+dur(q.reset_in_seconds)+" · الساعة "+(q.reset_at?hm(new Date(q.reset_at).getTime()):hm(Date.now()+q.reset_in_seconds*1000))))
-  }else qb.append(el("div","sub","مش متاح"));
+    if((q.models||[]).length>1)kd.append(el("div","hint","Quota is counted per model on each key ("+q.models.join(", ")+")"));
+    qb.append(el("div","sub","quota resets in "+dur(q.reset_in_seconds)+" · at "+(q.reset_at?hm(new Date(q.reset_at).getTime()):hm(Date.now()+q.reset_in_seconds*1000))))
+  }else qb.append(el("div","sub","unavailable"));
   const rc=$("recent");rc.replaceChildren();
   const rec=d.recent||[];
-  if(!rec.length)rc.append(el("div","sub","مفيش فيديوهات خلّصت لسه."));
+  if(!rec.length)rc.append(el("div","sub","No finished videos yet."));
   const primary=((q&&q.models)||[])[0];
   const recentItem=x=>{
     const zero=x.ok&&!x.principles,bad=!x.ok;
     const item=el("div","item");
     item.append(el("div","it",x.title||""));
-    item.append(el("div","sub",(bad?"⚠ فشل":(zero?"⚠ صفر مبادئ":x.principles+" مبدأ"))+" · "+clock(x.at)+(x.model&&x.model!==primary?" · "+x.model:"")));
+    item.append(el("div","sub",(bad?"⚠ failed":(zero?"⚠ zero principles":x.principles+" principles"))+" · "+clock(x.at)+(x.model&&x.model!==primary?" · "+x.model:"")));
     (x.warnings_info||[]).forEach(w=>{
-      item.append(el("div","hint "+(w.level==="handled"?"handled":"attention"),(w.level==="handled"?"↻ اتعالج تلقائيًا: ":"⚠ ")+w.ar));
+      item.append(el("div","hint "+(w.level==="handled"?"handled":"attention"),(w.level==="handled"?"↻ handled automatically: ":"⚠ ")+w.ar));
       if(w.show_raw&&w.raw)item.append(el("div","raw",w.raw))
     });
     return item
   };
   rec.forEach(x=>rc.append(recentItem(x)));
-  const TASK_ST={ok:"شغّالة",running:"شغّالة دلوقتي",stale:"متأخرة",never:"لسه ما سجّلتش تشغيل"};
+  const TASK_ST={ok:"running well",running:"running now",stale:"overdue",never:"no run recorded yet"};
   const tb=$("tasks");tb.replaceChildren();
-  if(!tasks.length)tb.append(el("div","sub","مفيش مهام خلفية مسجّلة."));
+  if(!tasks.length)tb.append(el("div","sub","No background tasks recorded."));
   const grid2=el("div");
   tasks.forEach(t=>{
     const w=t.state==="stale",g=w?"⚠":(t.state==="never"?"⏳":"✓");
-    const txt=t.state==="never"?"لسه ما سجّلتش · أول تسجيل خلال حوالي "+dur(t.period_seconds):(TASK_ST[t.state]||t.state)+" · آخر تشغيل "+ago(t.age_seconds)+" · كل "+dur(t.period_seconds);
+    const txt=t.state==="never"?"not recorded yet · first record within about "+dur(t.period_seconds):(TASK_ST[t.state]||t.state)+" · last run "+ago(t.age_seconds)+" · every "+dur(t.period_seconds);
     const row=el("div","trow");row.append(el("div","tdot"+(w?" w":""),g),el("div",w?"tsum w":null,t.ar),el("div","sub",txt));grid2.append(row)
   });
   const badTasks=tasks.filter(t=>t.state==="stale"||t.state==="never").length;
   if(tasks.length){
     const sm=el("div","tsum"+(badTasks?" w":""));
-    sm.append(el("span","tdot"+(badTasks?" w":""),badTasks?"⚠":"✓"),el("span",null,badTasks?badTasks+" من "+tasks.length+" مهام محتاجة نظر":"كل المهام الخلفية شغّالة ("+tasks.length+" من "+tasks.length+")"));
+    sm.append(el("span","tdot"+(badTasks?" w":""),badTasks?"⚠":"✓"),el("span",null,badTasks?badTasks+" of "+tasks.length+" tasks need a look":"all background tasks are running ("+tasks.length+" of "+tasks.length+")"));
     if(badTasks)tb.append(sm,grid2);
     else{const td=fold("tasks",sm);td.append(grid2);tb.append(td)}
   }
-  const lostList=d.abandoned||[],AB={video:"الفيديو اتلغى نهائيًّا",supplementary:"خطوات إضافية ما اتكملتش",deliver:"الإرسال لتيليجرام اتوقف"};
+  const lostList=d.abandoned||[],AB={video:"video dropped for good",supplementary:"extra steps not completed",deliver:"Telegram delivery stopped"};
   const ab=$("abandoned");ab.replaceChildren();
-  if(!lostList.length)ab.append(el("div","line1","✓ اتلغت أو ما اتكملتش (السيستم تخلّى عنها): مفيش حاجة."));
-  else ab.append(el("div","sub","اتلغت أو ما اتكملتش (السيستم تخلّى عنها)"));
+  if(!lostList.length)ab.append(el("div","line1","✓ Dropped or incomplete (the system gave up): nothing."));
+  else ab.append(el("div","sub","Dropped or incomplete (the system gave up)"));
   lostList.forEach(x=>{
     const c=el("div","note bad");
     c.append(el("div","title","✕ "+(x.title||x.video_id||"")));
-    c.append(el("div",null,(AB[x.kind]||x.kind)+(x.note&&x.kind!=="video"?": "+x.note:"")+" · بعد "+x.attempts+" محاولة · "+ago(x.age_seconds)));
-    if(x.reason&&x.reason.ar)c.append(el("div","sub","آخر سبب: "+x.reason.ar));
-    if(x.kind==="video")c.append(el("div","hint","لو لسه عايزه: ابعته من البوكماركلت تاني."));
+    c.append(el("div",null,(AB[x.kind]||x.kind)+(x.note&&x.kind!=="video"?": "+x.note:"")+" · after "+x.attempts+" attempts · "+ago(x.age_seconds)));
+    if(x.reason&&x.reason.ar)c.append(el("div","sub","last reason: "+x.reason.ar));
+    if(x.kind==="video")c.append(el("div","hint","If you still want it, send it again from the bookmarklet."));
     ab.append(c)
   });
   const er=$("errors");er.replaceChildren();
-  (d.errors||[]).forEach(e=>er.append(el("div","note warn","⚠ جزء من الصفحة ما اتقراش: "+e)));
+  (d.errors||[]).forEach(e=>er.append(el("div","note warn","⚠ part of the page could not be read: "+e)));
   LAST_D=d;LAST_OK=Date.now();foot();connUpdate();
 }
 async function tick(){
@@ -1257,7 +1257,7 @@ async function tick(){
   INFLIGHT=true;
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{const r=await fetch("/status.json",{cache:"no-store",signal:ctl.signal});if(!r.ok)throw new Error(r.status);render(await r.json())}
-  catch(e){heroBox("attention","الـ listener مش بيرد. شغّل start_listener.bat أو استنى الـ watchdog (كل 5 دقايق).")}
+  catch(e){heroBox("attention","The listener is not responding. Run start_listener.bat or wait for the watchdog (every 5 minutes).")}
   finally{clearTimeout(to);INFLIGHT=false}
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick()});

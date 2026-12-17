@@ -119,11 +119,11 @@ def _tell_quota_wait(video_id: str, video_title: str, label: str, blocked_until:
     if store.get_setting(f"quota_notice:{video_id}") == told_for:
         return
     today = datetime.now().date()
-    day = "النهارده" if when.date() == today else "بكرة" if when.date() == today + timedelta(days=1) else told_for
+    day = "today" if when.date() == today else "tomorrow" if when.date() == today + timedelta(days=1) else told_for
     sent = send_message(
-        f"⏳ <b>حصة Gemini اليومية خلصت على كل المفاتيح ({gemini_keys.count()})</b>\nالفيديو: {html.escape(video_title, quote=False)}\nالمرحلة: {label}\n"
-        f"الحصة بتتجدد منتصف الليل بتوقيت المحيط الهادي، يعني {day} حوالي الساعة {when:%H:%M} بتوقيتك.\n"
-        "هتتعاد المحاولة تلقائيًا من نفس المرحلة بعد التجديد، من غير أي تدخل منك.",
+        f"⏳ <b>Daily Gemini quota used up on all keys ({gemini_keys.count()})</b>\nVideo: {html.escape(video_title, quote=False)}\nStage: {label}\n"
+        f"The quota resets at midnight Pacific time: {day} at about {when:%H:%M} your time.\n"
+        "It will retry automatically from the same stage after the reset; nothing is needed from you.",
         log=rlog,
     )
     if sent is not False:                       # a send that failed is tried again by the next retry cycle

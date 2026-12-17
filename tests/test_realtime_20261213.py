@@ -178,7 +178,7 @@ def test_a_run_record_of_a_dead_process_is_a_run_that_was_cut_off_and_it_is_know
     runstate.begin(VID, "video", video_id=VID, step="extract")
     monkeypatch.setattr(pipeline, "_pid_alive", lambda pid: False)
     (v,) = status._videos(datetime.now(), None)
-    assert v["truth"] == "recorded" and v["state"] == "interrupted" and v["waiting_for_model"] is False and "اتقطع" in v["reason"]["ar"]
+    assert v["truth"] == "recorded" and v["state"] == "interrupted" and v["waiting_for_model"] is False and "interrupted" in v["reason"]["ar"]
     runstate.end()
 
 
@@ -200,7 +200,7 @@ def test_the_domain_refresh_is_known_from_its_own_record(db):
     assert status._background(time.time(), set()) is None
     runstate.begin("refresh-domains", "refresh", step="domain")
     got = status._background(time.time(), set())
-    assert got and got["label"].startswith("تحديث تصنيف")
+    assert got and got["label"].startswith("refreshing domain")
     runstate.end()
     assert status._background(time.time(), set()) is None
 
@@ -300,6 +300,6 @@ def test_the_stream_refuses_a_foreign_host(db):
 
 def test_the_page_listens_to_the_stream_and_polls_only_as_a_fallback():
     html = status.PAGE_HTML
-    for needle in ("new EventSource(\"/status/stream\")", "function live()", "Date.now()-LAST_OK>7000", "بيتحدّث لحظيًا", "v.truth===\"inferred\""):
+    for needle in ("new EventSource(\"/status/stream\")", "function live()", "Date.now()-LAST_OK>7000", "updates live", "v.truth===\"inferred\""):
         assert needle in html, needle
     assert "setInterval(tick,5000)" not in html

@@ -36,8 +36,8 @@ min_seconds_for_rate_check = 120      # this check runs on recordings longer tha
 max_repair_growth = 2                 # a repaired passage may not grow beyond the model's wording by more than this factor
 min_repair_coverage = 0.5             # lowest share of the model's words that must be found in the text
 
-[extract_retry]                       # لو رد الاستخراج اتقطع بـMAX_TOKENS (التفكير خلّص حد الخرج) السيستم بينزّل مستوى التفكير
-max_level_attempts = 2                # عدد المحاولات على المستوى الأعلى (XHIGH) قبل النزول لـHIGH: المحاولة 1 و2 على XHIGH والتالتة وكل اللي بعدها على HIGH. مش جزء من بصمة المرحلة
+[extract_retry]                       # a reply cut off with MAX_TOKENS (thinking used up the output limit) makes the system lower the thinking level
+max_level_attempts = 2                # attempts at the top level (XHIGH) before dropping to HIGH. Not part of the stage fingerprint
 
 [waits]
 timeout_margin = 2.0                  # wait limit = margin x the slowest success recorded for the call kind
@@ -47,9 +47,9 @@ stream_stall_seconds = 120.0          # silence allowed between two pieces of a 
 long_wait_seconds_per_audio_minute = 20.0   # the wait limit of listen and extract grows with the recording length: not less than (recording minutes x this number) seconds, and the 900-second ceiling rises with it (0 = no growth). A 34-minute video = 680 seconds, two hours = 2400
 exhaustion_recheck_seconds = 1800.0   # how often a model whose daily quota ran out is asked again
 
-[network]                             # اتصال Gemini: الشبكة عندنا بتقفل أي اتصال ساكت حوالي 300 ثانية (اتثبت 2026-12-15 في docs\tcp_keepalive_20261215.md)، فالنظام بيبعت إشارة حياة (TCP keep-alive) تمنع القفل
-keepalive_idle_seconds = 60           # بعد قد إيه من الصمت تتبعت أول إشارة (لازم أقل بكتير من 300)
-keepalive_interval_seconds = 20       # الفاصل بين الإشارات لو ما اتردّش عليها
+[network]                             # Gemini connection: some networks close a silent connection after about 300 s, so TCP keep-alive probes are sent
+keepalive_idle_seconds = 60           # silence before the first probe (keep it well below 300)
+keepalive_interval_seconds = 20       # interval between probes when unanswered
 
 [models]
 chain_length = 3                      # how many models, newest first, in the chain

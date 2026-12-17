@@ -38,7 +38,7 @@ def test_the_reasons_are_put_into_plain_arabic():
     }
     for text, kind in kinds.items():
         assert status.explain_error(text)["kind"] == kind, text
-    assert status.explain_error("503 UNAVAILABLE")["ar"].startswith("جوجل مشغولة")
+    assert status.explain_error("503 UNAVAILABLE")["ar"].startswith("Google is busy")
     assert len(status.explain_error("x" * 5000)["raw"]) <= 300                       # the raw text is cut short
 
 
@@ -51,7 +51,7 @@ def test_a_video_waiting_on_googles_503_shows_the_stage_the_reason_and_the_next_
     store.save_pending_retry("vidAAAAAAAA", "https://youtu.be/vidAAAAAAAA", "عنوان", "extract", "{}", "", "503 UNAVAILABLE high demand")
     (v,) = status.collect()["videos"]
     assert v["state"] == "waiting" and v["stage"] == "extract" and v["attempts"] == 0
-    assert v["reason"]["kind"] == "google_busy" and "المحاولة الجاية" in v["next_ar"]
+    assert v["reason"]["kind"] == "google_busy" and "Next attempt" in v["next_ar"]
     assert [s["state"] for s in v["steps"]] == ["done", "current", "todo", "todo", "todo", "todo"]
 
 
@@ -64,7 +64,7 @@ def test_a_live_run_is_running_and_a_dead_old_one_is_interrupted(db, monkeypatch
         conn.execute("UPDATE pending_retries SET last_attempt_at = ?, created_at = ?, items_json = ?", (old, old, json.dumps({"pid": 4})))
     monkeypatch.setattr("lifecompass.pipeline._pid_alive", lambda pid: False)
     (v,) = status.collect()["videos"]
-    assert v["state"] == "interrupted" and "اتقطع" in v["reason"]["ar"]
+    assert v["state"] == "interrupted" and "interrupted" in v["reason"]["ar"]
 
 
 def test_the_step_a_running_video_is_at_comes_from_its_run_log(db):
@@ -116,7 +116,7 @@ def _get(port, path, headers=None):
 
 def test_the_page_and_its_json_are_served_to_the_own_browser(server):
     code, ctype, body = _get(server, "/status")
-    assert code == 200 and ctype.startswith("text/html") and "حالة الـ pipeline" in body
+    assert code == 200 and ctype.startswith("text/html") and "Pipeline status" in body
     code, ctype, body = _get(server, "/status.json", {"Referer": f"http://127.0.0.1:{server}/status"})
     assert code == 200 and ctype.startswith("application/json") and "videos" in json.loads(body)
 
@@ -133,9 +133,9 @@ def test_the_keys_are_counted_in_order_not_by_the_number_in_their_env_name(db, m
     for n in range(3, 12):                                    # the user's setup: the first key and _3 .. _11 (slot 2, the backup, is retired)
         monkeypatch.setenv(f"GEMINI_API_KEY_{n}", "x")
     labels = [k["label"] for k in status.collect()["quota"]["keys"]]
-    assert labels == ["مفتاح 1 (الأساسي)"] + [f"مفتاح {n}" for n in range(2, 11)] and len(labels) == 10
+    assert labels == ["Key 1 (main)"] + [f"Key {n}" for n in range(2, 11)] and len(labels) == 10
 
 def test_the_ran_out_of_thinking_reason_gives_the_numbers_in_plain_words():
     e = status.explain_error("listen: all models failed: the reply was cut short, finish_reason=MAX_TOKENS (0 characters received) "
                              "[finish_reason=MAX_TOKENS, prompt_token_count=37658, thoughts_token_count=65537]")
-    assert e["kind"] == "model_empty" and "65,537" in e["ar"] and "65,536" in e["ar"] and "ولا حرف" in e["ar"]
+    assert e["kind"] == "model_empty" and "65,537" in e["ar"] and "65,536" in e["ar"] and "nothing came out" in e["ar"]

@@ -36,6 +36,13 @@ Design rule: whatever an AI model is more competent at stays with the model (wha
 
 More detail: [docs/architecture.md](docs/architecture.md).
 
+## Status page and maintenance
+
+- The listener serves a live status page at `/status` (JSON at `/status.json`): the video in progress, the reason for any retry, quota per Gemini key, background tasks and recent results.
+- Several Gemini keys can be set (`GEMINI_API_KEY`, `GEMINI_API_KEY_BACKUP`, `GEMINI_API_KEY_3` and up); when one runs out of quota the next is used.
+- `domain_review.py` reviews the domain names the model created and merges or renames a limited number at a time.
+- The health check also reports a scheduled task whose last run failed.
+
 ## Project layout
 
 ```

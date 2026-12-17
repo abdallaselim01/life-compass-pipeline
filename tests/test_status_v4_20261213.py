@@ -36,12 +36,12 @@ def db(tmp_path, monkeypatch):
 def test_a_cut_that_the_system_retried_is_handled_and_the_english_stays_out_of_the_arabic():
     w = status.explain_warning(CUT_HANDLED)
     assert w["level"] == "handled" and w["show_raw"] is False
-    assert "2" in w["ar"] and "HIGH" in w["ar"] and "Extract" not in w["ar"] and "token limit" not in w["ar"]
+    assert "2" in w["ar"] and "HIGH" in w["ar"] and w["ar"].startswith("The reply hit")
 
 
 def test_a_cut_that_even_the_highest_level_could_not_finish_needs_a_look():
     w = status.explain_warning(CUT_GAVE_UP)
-    assert w["level"] == "attention" and "3" in w["ar"] and "طابور" in w["ar"]
+    assert w["level"] == "attention" and "3" in w["ar"] and "retry queue" in w["ar"]
 
 
 @pytest.mark.parametrize("line", [
@@ -53,7 +53,7 @@ def test_a_cut_that_even_the_highest_level_could_not_finish_needs_a_look():
 ])
 def test_what_was_left_out_or_is_worth_a_look_is_attention(line):
     w = status.explain_warning(line)
-    assert w["level"] == "attention" and w["show_raw"] is False and w["ar"] and not w["ar"].isascii()
+    assert w["level"] == "attention" and w["show_raw"] is False and w["ar"].endswith(".")
 
 
 def test_a_transcription_reply_without_text_that_was_asked_again_is_handled():

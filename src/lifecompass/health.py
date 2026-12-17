@@ -202,7 +202,7 @@ def check_task_results() -> list[Issue]:
         r = _powershell(f"(Get-ScheduledTaskInfo -TaskName '{name}' -ErrorAction Stop).LastTaskResult")
         value = r.stdout.strip()
         if r.returncode == 0 and value.isdigit() and int(value) not in _HARMLESS_TASK_RESULTS:
-            issues.append(Issue(f"task-result:{name}", f"مهمة «{name}» فشلت في آخر تشغيل (كود {value})",
+            issues.append(Issue(f"task-result:{name}", f"Task “{name}” failed on its last run (code {value})",
                                 tunables.get("alerts", "persist_minutes")))
     return issues
 

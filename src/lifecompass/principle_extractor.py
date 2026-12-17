@@ -257,7 +257,7 @@ class TokenCutCounter:
 def extract_principles(doc: SourceDocument, title: str, *, log=print, cuts: TokenCutCounter | None = None) -> tuple:
     """Returns ([text, ...], model_name). Raises llm.StageSkippedError when no model could answer.
 
-    Level ladder (user decision 2026-12-13, this stage only): the call runs at the model's own level (XHIGH on Hydrogen). A reply cut at the
+    Level ladder (design decision 2026-12-13, this stage only): the call runs at the model's own level (XHIGH on Hydrogen). A reply cut at the
     token limit is asked again at once; the first config.toml [extract_retry] max_level_attempts attempts keep the model's own level and the
     next one steps down to HIGH. Only a cut counts (`StageSkippedError.token_cut`): a 503, a quota limit, a timeout or any other failure
     is raised as before and changes nothing. When the HIGH attempt is cut as well the error is raised (the video waits in the retry queue,

@@ -37,15 +37,15 @@ def test_the_user_is_told_once_per_quota_day_and_a_failed_send_is_tried_again(db
     sent, outcome = [], {"ok": False}
     monkeypatch.setattr(pipeline, "send_message", lambda text, log=print: (sent.append(text), outcome["ok"])[1])
     until = datetime(2026, 12, 10, 10, 2).timestamp()
-    pipeline._tell_quota_wait("v1", "عنوان", "استخراج المبادئ (extract)", until, print)
-    pipeline._tell_quota_wait("v1", "عنوان", "استخراج المبادئ (extract)", until, print)
+    pipeline._tell_quota_wait("v1", "عنوان", "Extract principles (extract)", until, print)
+    pipeline._tell_quota_wait("v1", "عنوان", "Extract principles (extract)", until, print)
     assert len(sent) == 2                                         # the first send failed, so the second call tried again
     outcome["ok"] = True
-    pipeline._tell_quota_wait("v1", "عنوان", "استخراج المبادئ (extract)", until, print)
-    pipeline._tell_quota_wait("v1", "عنوان", "استخراج المبادئ (extract)", until, print)
+    pipeline._tell_quota_wait("v1", "عنوان", "Extract principles (extract)", until, print)
+    pipeline._tell_quota_wait("v1", "عنوان", "Extract principles (extract)", until, print)
     assert len(sent) == 3                                         # told, then not again the same quota day
-    assert "10:02" in sent[-1] and "المفاتيح" in sent[-1] and "تلقائيًا" in sent[-1] and "عنوان" in sent[-1]
-    pipeline._tell_quota_wait("v1", "عنوان", "استخراج المبادئ (extract)", until + 86400, print)
+    assert "10:02" in sent[-1] and "all keys" in sent[-1] and "automatically" in sent[-1] and "عنوان" in sent[-1]
+    pipeline._tell_quota_wait("v1", "عنوان", "Extract principles (extract)", until + 86400, print)
     assert len(sent) == 4                                         # the next quota day is a new notice
 
 
