@@ -34,7 +34,7 @@ from typing import Callable
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from . import modelchain, netopts, tunables
 from . import keys as gemini_keys
@@ -763,8 +763,8 @@ def _lenient_parse_items(data: dict, schema: type[BaseModel]) -> BaseModel | Non
 
     try:
         return schema.model_validate(data)
-    except Exception:
-        pass
+    except ValidationError:
+        pass                                      # a reply that does not fit the schema: the lenient reading below follows
 
     items_field = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items_field, list):
