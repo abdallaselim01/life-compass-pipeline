@@ -813,7 +813,8 @@ _MAX_OUTPUT_TOKENS = 65536
 # Live probe 2026-12-08: gemini-4-hydrogen accepted XHIGH; gemini-3.8-flash answered HTTP 400 "Thinking level XHIGH is not supported for
 # this model". A family that is not listed keeps HIGH. If a model refuses the level it is given anyway, call_with_model_thinking sends the
 # same call again at HIGH and remembers the refusal for the rest of the process, so a wrong entry here fails no call.
-_THINKING_LEVEL_BY_FAMILY = {"hydrogen": "XHIGH"}
+# Live probe 2026-12-21: gemini-4-helium accepted XHIGH as well.
+_THINKING_LEVEL_BY_FAMILY = {"hydrogen": "XHIGH", "helium": "XHIGH"}
 # A stage's own level beats its family's (design decision 2026-12-11): listen is verbatim transcription, and on Hydrogen at XHIGH every reply
 # that reached us (4 of 4 on 2026-12-11) was cut with no text because the thinking alone used the whole 65,536-token output limit
 # (thoughts_token_count 65,537-65,540), while the 3 listens before XHIGH finished in 94-202 s. The other stages keep their family's level.

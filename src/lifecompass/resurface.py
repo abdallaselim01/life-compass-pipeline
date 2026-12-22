@@ -48,9 +48,8 @@ LOG_PATH = Path(__file__).resolve().parent.parent.parent / "logs" / "resurface.l
 
 RUNS_PER_DAY = tunables.get("resurface", "runs_per_day")  # this script is scheduled hourly -- see README (config.toml)
 
-# Quiet hours: OFF (design decision 2026-11-18: no fixed sleep and wake times at the moment). config.toml [resurface] has the same
-# start and end hour (0 and 0), an empty window: nothing is skipped and all 24 hours are active. To bring a window back, set
-# quiet_hours_start and quiet_hours_end there: the hourly Task Scheduler tick still fires in it, but run_random_resurface()
+# Quiet hours: 00:00-09:00 by default. config.toml [resurface] has the same start and end hour (0 and 9); equal values would mean no
+# quiet hours (all 24 hours active). In the window the hourly Task Scheduler tick still fires, but run_random_resurface()
 # exits without spending a probability roll, and the probability is computed against the ACTIVE hours only (so the daily
 # average still lands near DAILY_RESURFACE_COUNT instead of being diluted by hours that could never send anyway).
 QUIET_HOURS_START = tunables.get("resurface", "quiet_hours_start")   # 0 = 00:00 (config.toml)

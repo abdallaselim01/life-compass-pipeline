@@ -157,15 +157,15 @@ def test_the_fallback_walk_reports_failures_and_successes_but_not_quota_limits(m
 def test_tunables_fall_back_to_the_default_and_follow_the_file(tmp_path, monkeypatch):
     cfg = tmp_path / "config.toml"
     monkeypatch.setenv("LIFECOMPASS_CONFIG", str(cfg))
-    assert tunables.get("resurface", "quiet_hours_end") == 0                                # no file: the default
+    assert tunables.get("resurface", "quiet_hours_end") == 9                                # no file: the default
     cfg.write_text("[resurface]\nquiet_hours_end = 7\nstandalone_image_probability = 0.5\n", encoding="utf-8")
     assert tunables.get("resurface", "quiet_hours_end") == 7
     assert tunables.get("resurface", "standalone_image_probability") == 0.5
     assert tunables.get("resurface", "quiet_hours_start") == 0                              # a key the file lacks: the default
-    cfg.write_text("[resurface]\nquiet_hours_end = 9\n", encoding="utf-8")
+    cfg.write_text("[resurface]\nquiet_hours_end = 6\n", encoding="utf-8")
     import os
     os.utime(cfg, ns=(time.time_ns() + 5_000_000_000, time.time_ns() + 5_000_000_000))      # a new modification time
-    assert tunables.get("resurface", "quiet_hours_end") == 9                                # re-read on change
+    assert tunables.get("resurface", "quiet_hours_end") == 6                                # re-read on change
 
 
 def test_a_wrong_value_is_ignored_not_fatal(tmp_path, monkeypatch):
@@ -173,14 +173,14 @@ def test_a_wrong_value_is_ignored_not_fatal(tmp_path, monkeypatch):
     monkeypatch.setenv("LIFECOMPASS_CONFIG", str(cfg))
     cfg.write_text('[resurface]\nquiet_hours_end = "late"\nstandalone_image_probability = 3\nruns_per_day = 2.5\n'
                    '[telegram]\nmax_attempts = true\n', encoding="utf-8")
-    assert tunables.get("resurface", "quiet_hours_end") == 0                                # not a number
+    assert tunables.get("resurface", "quiet_hours_end") == 9                                # not a number
     assert tunables.get("resurface", "standalone_image_probability") == 0.15                # out of range
     assert tunables.get("resurface", "runs_per_day") == 24                                  # a whole number is expected
     assert tunables.get("telegram", "max_attempts") == 3                                    # a boolean is not a number
     cfg.write_text("[resurface\nbroken", encoding="utf-8")
     import os
     os.utime(cfg, ns=(time.time_ns() + 9_000_000_000, time.time_ns() + 9_000_000_000))
-    assert tunables.get("resurface", "quiet_hours_end") == 0                                # an unreadable file: all defaults
+    assert tunables.get("resurface", "quiet_hours_end") == 9                                # an unreadable file: all defaults
     with pytest.raises(KeyError):
         tunables.get("resurface", "no_such_key")
 
@@ -205,39 +205,40 @@ def test_the_config_file_that_ships_says_exactly_what_the_defaults_say(monkeypat
                 f"config.toml has [{section}] {key}, which the code does not know"
 
 
-def test_quiet_hours_are_off_and_all_24_hours_are_active():
-    """Design decision 2026-11-18: no fixed sleep and wake times, so no hour is skipped."""
+def test_quiet_hours_are_midnight_to_nine_and_the_rest_is_active():
+    """Design decision 2026-12-18: nothing is sent from 12 AM to 9 AM; 9:00 itself is active again (the end hour is exclusive)."""
     from datetime import datetime
 
     from lifecompass import resurface
-    assert resurface.ACTIVE_HOURS_PER_DAY == 24
-    assert not any(resurface._in_quiet_hours(datetime(2026, 11, 18, hour)) for hour in range(24))
+    assert resurface.ACTIVE_HOURS_PER_DAY == 15
+    quiet = [hour for hour in range(24) if resurface._in_quiet_hours(datetime(2026, 12, 18, hour, 30))]
+    assert quiet == list(range(0, 9))
 
 
-# ---- Hydrogen instead of Flash (design decision 2026-11-23): the family is a setting, the mechanics are the same
-def test_the_chain_is_made_of_the_hydrogen_family_by_default(tmp_path, monkeypatch):
+# ---- Helium instead of Flash (design decision 2026-11-23): the family is a setting, the mechanics are the same
+def test_the_chain_is_made_of_the_helium_family_by_default(tmp_path, monkeypatch):
     monkeypatch.setattr(modelchain, "_CACHE_PATH", tmp_path / "cache.json")
     monkeypatch.setattr(modelchain, "_HEALTH_PATH", tmp_path / "health.json")
     monkeypatch.setattr(modelchain, "_refresh_failed_at", 0.0)
-    names = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-4-hydrogen", "gemini-4-hydrogen-lite", "gemini-4-hydrogen-preview",
-             "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-flash-latest", "gemini-hydrogen-latest"]
+    names = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-4-helium", "gemini-4-helium-lite", "gemini-4-helium-preview", "gemini-4-hydrogen",
+             "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-flash-latest", "gemini-helium-latest"]
     monkeypatch.setattr(modelchain, "_list_remote", lambda: list(names))
-    assert tunables.get_text("models", "family") == "hydrogen"
-    assert modelchain.candidates() == ["gemini-4-hydrogen"]                       # only the stable name of the family
-    assert modelchain.chain() == ["gemini-4-hydrogen"]
-    names.append("gemini-5-hydrogen")                                             # a newer one comes first, the old one stays behind it
+    assert tunables.get_text("models", "family") == "helium"
+    assert modelchain.candidates() == ["gemini-4-helium"]                       # only the stable name of the family
+    assert modelchain.chain() == ["gemini-4-helium"]
+    names.append("gemini-5-helium")                                             # a newer one comes first, the old one stays behind it
     modelchain._CACHE_PATH.unlink()
-    assert modelchain.chain() == ["gemini-5-hydrogen", "gemini-4-hydrogen"]
+    assert modelchain.chain() == ["gemini-5-helium", "gemini-4-helium"]
 
 
-def test_with_no_list_at_all_the_last_resort_is_hydrogen(tmp_path, monkeypatch):
+def test_with_no_list_at_all_the_last_resort_is_helium(tmp_path, monkeypatch):
     monkeypatch.setattr(modelchain, "_CACHE_PATH", tmp_path / "cache.json")
     monkeypatch.setattr(modelchain, "_refresh_failed_at", 0.0)
 
     def down():
         raise RuntimeError("no network")
     monkeypatch.setattr(modelchain, "_list_remote", down)
-    assert modelchain.chain() == ["gemini-4-hydrogen"]
+    assert modelchain.chain() == ["gemini-4-helium"]
 
 
 def test_the_family_setting_accepts_plain_words_only(tmp_path, monkeypatch):
@@ -245,27 +246,27 @@ def test_the_family_setting_accepts_plain_words_only(tmp_path, monkeypatch):
     monkeypatch.setenv("LIFECOMPASS_CONFIG", str(cfg))
     cfg.write_text('[models]\nfamily = "flash"\nlast_resort = "gemini-flash-latest"\n', encoding="utf-8")
     assert tunables.get_text("models", "family") == "flash" and tunables.get_text("models", "last_resort") == "gemini-flash-latest"
-    cfg.write_text('[models]\nfamily = "Hydrogen; drop table"\nlast_resort = 7\n', encoding="utf-8")
-    assert tunables.get_text("models", "family") == "hydrogen" and tunables.get_text("models", "last_resort") == "gemini-4-hydrogen"
+    cfg.write_text('[models]\nfamily = "Helium; drop table"\nlast_resort = 7\n', encoding="utf-8")
+    assert tunables.get_text("models", "family") == "helium" and tunables.get_text("models", "last_resort") == "gemini-4-helium"
 
 
-def test_the_real_config_asks_for_hydrogen():
+def test_the_real_config_asks_for_helium():
     import tomllib
     from pathlib import Path
     cfg = tomllib.loads((Path(__file__).resolve().parents[1] / "config.toml").read_text(encoding="utf-8"))
-    assert cfg["models"]["family"] == "hydrogen" and cfg["models"]["last_resort"] == "gemini-4-hydrogen"
+    assert cfg["models"]["family"] == "helium" and cfg["models"]["last_resort"] == "gemini-4-helium"
 
 
-# ---- the fallback after Hydrogen (design decision 2026-11-24): the family chain first, then the names written in [models] after
-def test_the_chain_is_hydrogen_then_the_written_fallbacks_in_order(tmp_path, monkeypatch):
+# ---- the fallback after Helium (design decision 2026-11-24): the family chain first, then the names written in [models] after
+def test_the_chain_is_helium_then_the_written_fallbacks_in_order(tmp_path, monkeypatch):
     monkeypatch.setattr(modelchain, "_CACHE_PATH", tmp_path / "cache.json")
     monkeypatch.setattr(modelchain, "_HEALTH_PATH", tmp_path / "health.json")
     monkeypatch.setattr(modelchain, "_refresh_failed_at", 0.0)
-    monkeypatch.setattr(modelchain, "_list_remote", lambda: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"])
+    monkeypatch.setattr(modelchain, "_list_remote", lambda: ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-helium"])
     monkeypatch.setattr(tunables, "get_words", lambda section, key: ["gemini-3.8-flash", "gemini-3.6-flash"])
-    assert modelchain.chain() == ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
-    monkeypatch.setattr(tunables, "get_words", lambda section, key: ["gemini-3.8-flash", "gemini-4-hydrogen"])   # no duplicate of a family model
-    assert modelchain.chain() == ["gemini-4-hydrogen", "gemini-3.8-flash"]
+    assert modelchain.chain() == ["gemini-4-helium", "gemini-3.8-flash", "gemini-3.6-flash"]
+    monkeypatch.setattr(tunables, "get_words", lambda section, key: ["gemini-3.8-flash", "gemini-4-helium"])   # no duplicate of a family model
+    assert modelchain.chain() == ["gemini-4-helium", "gemini-3.8-flash"]
 
 
 def test_the_fallback_list_is_read_from_config_and_a_bad_value_is_ignored(tmp_path, monkeypatch):

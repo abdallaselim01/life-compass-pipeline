@@ -30,7 +30,7 @@ _TABLE = {
         "standalone_image_probability": (0.15, 0.0, 1.0),
         "runs_per_day": (24, 1, 1440),
         "quiet_hours_start": (0, 0, 24),
-        "quiet_hours_end": (0, 0, 24),
+        "quiet_hours_end": (9, 0, 24),
         "daily_count": (5, 1, 1000),
     },
     "telegram": {
@@ -132,8 +132,8 @@ _TEXT = {
         "unclear_marker": DEFAULT_UNCLEAR_MARKER,   # read with get_unclear_marker(): it is a "[...]", not a model-style word
     },
     "models": {
-        "family": "hydrogen",                  # which model family the chain is made of: gemini-<major>[.<minor>]-<family> (2026-11-23)
-        "last_resort": "gemini-4-hydrogen",    # the chain when Google could never be asked (no stored list at all)
+        "family": "helium",                  # which model family the chain is made of: gemini-<major>[.<minor>]-<family> (2026-11-23)
+        "last_resort": "gemini-4-helium",    # the chain when Google could never be asked (no stored list at all)
     },
 }
 # Lists of plain model names (same word rule as the text settings): default []

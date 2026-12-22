@@ -46,6 +46,8 @@ __pycache__/
 # Even inside the allowed folders these never get committed
 *.db
 *.log
+*.rej
+*.orig
 *.mp3
 *.m4a
 *.apkg

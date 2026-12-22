@@ -55,7 +55,7 @@ def test_a_level_the_installed_library_does_not_know_falls_back_to_high(monkeypa
 
 def test_the_shared_default_stays_high_and_the_family_table_is_in_the_settings():
     s = llm.request_settings()
-    assert s["thinking_level"] == "HIGH" and s["thinking_level_by_family"] == {"hydrogen": "XHIGH"}
+    assert s["thinking_level"] == "HIGH" and s["thinking_level_by_family"] == {"hydrogen": "XHIGH", "helium": "XHIGH"}
     assert llm.max_quality_config_kwargs()["thinking_config"].thinking_level == types.ThinkingLevel.HIGH
 
 

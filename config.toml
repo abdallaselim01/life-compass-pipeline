@@ -9,9 +9,9 @@
 [resurface]
 standalone_image_probability = 0.15   # probability that a message is a standalone captioned image instead of a principle
 runs_per_day = 24                     # the scheduled task runs every hour
-quiet_hours_start = 0                 # from this hour (inclusive) nothing is sent
+quiet_hours_start = 0                 # from this hour (inclusive) nothing is sent: midnight by default
 daily_count = 5                       # how many principles per day on average
-quiet_hours_end = 0                   # until this hour (exclusive). Start = end means no quiet hours (disabled)
+quiet_hours_end = 9                   # until this hour (exclusive): nothing is sent from midnight until 9:00 and sending resumes at 9:00. Start = end means no quiet hours (disabled)
 
 [telegram]
 max_attempts = 3                      # send attempts per message
@@ -53,9 +53,10 @@ keepalive_interval_seconds = 20       # interval between probes when unanswered
 
 [models]
 chain_length = 3                      # how many models, newest first, in the chain
-family = "hydrogen"                   # the model family the chain is built from: exactly gemini-<number>-<name> (no lite, no preview, no alias). "flash" restores the former chain
-last_resort = "gemini-4-hydrogen"     # the chain if Google has never been asked (no saved list at all)
-after = ["gemini-3.8-flash", "gemini-3.6-flash"]   # models by name that follow the chain family in exactly this order; if the list is emptied ([]) the chain is the family alone
+# All work runs on gemini-4-helium only (the family was "hydrogen" before; set it back to roll back)
+family = "helium"                   # the model family the chain is built from: exactly gemini-<number>-<name> (no lite, no preview, no alias). "flash" restores the former chain
+last_resort = "gemini-4-helium"       # the chain if Google has never been asked (no saved list at all)
+after = []   # models by name that follow the chain family in exactly this order; if the list is emptied ([]) the chain is the family alone
 only_family_for = ["all"]         # stages that run on the models of the family only ("all" = every stage); if the model is down the video waits in the queue. [] restores the full chain
 refresh_hours = 6.0                   # how often Google is asked for the available models
 failures_to_count_as_down = 2         # consecutive failures that make a model count as down in the "all models are failing" alert (the chain order is fixed and nothing changes it)

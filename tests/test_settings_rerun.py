@@ -243,12 +243,12 @@ def test_a_changed_setting_of_listen_redoes_every_stage_and_tells_the_user_why(e
 
 # ---- the model is part of the stage fingerprint (design decision 2026-12-11) -------------------------------------------
 def test_a_newer_model_of_the_family_changes_every_stage_fingerprint_and_the_plan_redoes_from_listen(monkeypatch):
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-helium"])
     before_settings = {s: llm.settings_fp(s) for s in llm.STAGES}
     before = sf.current_fingerprints()
     stored = {s: before[s].effective_fp for s in before}
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-5-hydrogen", "gemini-4-hydrogen"])
-    assert llm.stage_primary_model("extract") == "gemini-5-hydrogen"
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-5-helium", "gemini-4-helium"])
+    assert llm.stage_primary_model("extract") == "gemini-5-helium"
     assert all(llm.settings_fp(s) != before_settings[s] for s in llm.STAGES)
     details = {s: {"prompt_fp": before[s].prompt_fp, "settings_fp": before[s].settings_fp} for s in before}
     plan = sf.plan(stored, sf.current_fingerprints(), details)
@@ -256,23 +256,23 @@ def test_a_newer_model_of_the_family_changes_every_stage_fingerprint_and_the_pla
 
 
 def test_the_same_model_gives_the_same_fingerprint(monkeypatch):
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-helium"])
     a = {s: llm.settings_fp(s) for s in llm.STAGES}
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"])   # fallbacks behind the first do not count
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-helium", "gemini-3.8-flash", "gemini-3.6-flash"])   # fallbacks behind the first do not count
     assert a == {s: llm.settings_fp(s) for s in llm.STAGES}
 
 
 def test_a_chain_that_cannot_be_read_falls_back_to_the_last_resort_not_to_a_changed_fingerprint(monkeypatch):
     def broken():
         raise RuntimeError("no list, no cache")
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-hydrogen"])
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-4-helium"])
     ok = llm.settings_fp("extract")
     monkeypatch.setattr(modelchain, "chain", broken)
-    assert llm.stage_primary_model("extract") == "gemini-4-hydrogen"       # [models] last_resort
+    assert llm.stage_primary_model("extract") == "gemini-4-helium"       # [models] last_resort
     assert llm.settings_fp("extract") == ok
 
 
 @pytest.mark.real_model_policy
 def test_with_the_family_policy_on_a_stage_asks_the_family_model_first_even_if_another_model_is_first_in_the_list(monkeypatch):
-    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-3.8-flash", "gemini-4-hydrogen"])
-    assert all(llm.stage_primary_model(s) == "gemini-4-hydrogen" for s in llm.STAGES)       # only_family_for = ["all"] drops the Flash models
+    monkeypatch.setattr(modelchain, "chain", lambda: ["gemini-3.8-flash", "gemini-4-helium"])
+    assert all(llm.stage_primary_model(s) == "gemini-4-helium" for s in llm.STAGES)       # only_family_for = ["all"] drops the Flash models

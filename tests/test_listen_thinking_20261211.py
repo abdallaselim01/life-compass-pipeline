@@ -16,10 +16,10 @@ def test_listen_is_sent_at_high_and_the_other_stages_keep_the_family_level():
 def test_the_listen_settings_say_so_and_so_the_fingerprint_follows(monkeypatch):
     s = llm.request_settings("listen")
     assert s["thinking_level"] == "HIGH" and s["thinking_level_by_family"] == {}
-    assert llm.request_settings("extract")["thinking_level_by_family"] == {"hydrogen": "XHIGH"}
+    assert llm.request_settings("extract")["thinking_level_by_family"] == {"hydrogen": "XHIGH", "helium": "XHIGH"}
     with_override = llm.settings_fp("listen")
     monkeypatch.setattr(llm, "_THINKING_LEVEL_BY_STAGE", {})
-    assert llm.request_settings("listen")["thinking_level_by_family"] == {"hydrogen": "XHIGH"}
+    assert llm.request_settings("listen")["thinking_level_by_family"] == {"hydrogen": "XHIGH", "helium": "XHIGH"}
     assert llm.settings_fp("listen") != with_override                                # the level that is sent is part of the stage's fingerprint
 
 

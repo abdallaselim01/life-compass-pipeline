@@ -10,9 +10,9 @@ from lifecompass import llm, principle_extractor, production, tunables
 from lifecompass.document import SourceDocument, Unit
 from lifecompass.principle_extractor import TokenCutCounter
 
-pytestmark = pytest.mark.real_model_policy       # the extract stage runs on the Hydrogen family only: the real policy is the point here
+pytestmark = pytest.mark.real_model_policy       # the extract stage runs on the Helium family only: the real policy is the point here
 
-MODEL = "gemini-4-hydrogen"
+MODEL = "gemini-4-helium"
 PASSAGE = "فقرة فيها كلام مهم جدا يا جماعة."
 DOC = SourceDocument("abcdefghijk", [Unit(0, PASSAGE)])
 OWN = llm.thinking_level_for(MODEL, "extract")   # XHIGH when the installed library knows it, otherwise HIGH (nothing to step down from then)

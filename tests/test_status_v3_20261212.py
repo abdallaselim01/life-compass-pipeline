@@ -262,9 +262,9 @@ def test_the_chain_is_read_from_files_only_and_never_asks_google(monkeypatch, tm
     monkeypatch.setattr(modelchain, "_CACHE_PATH", tmp_path / "models_cache.json")
     monkeypatch.setattr(modelchain, "_list_remote", lambda: (_ for _ in ()).throw(AssertionError("the page asked Google")))
     monkeypatch.delenv("GEMINI_MODELS", raising=False)
-    (tmp_path / "models_cache.json").write_text(json.dumps({"fetched_at": 0, "names": ["gemini-4-hydrogen", "gemini-3-hydrogen", "x"]}),
+    (tmp_path / "models_cache.json").write_text(json.dumps({"fetched_at": 0, "names": ["gemini-4-helium", "gemini-3-helium", "x"]}),
                                                 encoding="utf-8")
-    assert status._chain_models()[0] == "gemini-4-hydrogen"                    # a stale cache is used as it is
+    assert status._chain_models()[0] == "gemini-4-helium"                    # a stale cache is used as it is
     monkeypatch.setenv("GEMINI_MODELS", "pinned-a, pinned-b")
     monkeypatch.setattr(tunables, "get_words", lambda section, key: [])
     assert status._chain_models() == ["pinned-a", "pinned-b"]
