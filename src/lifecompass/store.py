@@ -968,7 +968,7 @@ def get_abandoned() -> list:
 def _to_stored_image_path(p: str) -> str:
     """Absolute path inside the project folder -> project-relative path with
     forward slashes, so the DB keeps working if the folder is moved (the
-    2026-09-30 move to C:\\Projects broke every stored absolute path).
+    2026-09-30 move of the project folder broke every stored absolute path).
     Anything outside the project, or already relative, is stored as given."""
     path = Path(p)
     if not path.is_absolute():
