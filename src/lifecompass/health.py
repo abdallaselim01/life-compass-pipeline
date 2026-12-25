@@ -27,6 +27,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -212,7 +213,7 @@ def check_database() -> list[Issue]:
     moment: the journal mode is the default one, where a writer blocks readers) proves nothing, so it is told only when it lasts
     (audit 2026-11-22: it used to raise a false alarm at once)."""
     try:
-        with sqlite3.connect(_DB_PATH.as_uri() + "?mode=ro", uri=True, timeout=30) as con:
+        with closing(sqlite3.connect(_DB_PATH.as_uri() + "?mode=ro", uri=True, timeout=30)) as con:
             result = con.execute("PRAGMA quick_check").fetchone()[0]
         if result == "ok":
             return []

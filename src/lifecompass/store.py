@@ -288,11 +288,21 @@ _SCHEMA_VERSION = 10          # 10: domains.reference + the Economy domain + rev
 _prepared: set = set()
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """sqlite3's own "with" only commits or rolls back; here leaving the block also closes the connection, so the file is not kept open."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     # timeout=30: several processes (listener, retry_pending every 5 min,
     # send_daily hourly) share this file; sqlite3's default busy timeout is 5s.
-    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn = sqlite3.connect(DB_PATH, timeout=30, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     key = str(DB_PATH)
     if key not in _prepared:          # schema work happens once per process, not per query

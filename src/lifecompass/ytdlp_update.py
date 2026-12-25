@@ -28,6 +28,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 from .disposal import discard, recycle
@@ -99,7 +100,7 @@ def latest_version(state: dict | None = None) -> str:
 def _smoke_video_id() -> str:
     """The last processed video: a real, public video of the speaker to read the page of. Empty when there is none."""
     try:
-        with sqlite3.connect(_DB_PATH.as_uri() + "?mode=ro", uri=True) as con:
+        with closing(sqlite3.connect(_DB_PATH.as_uri() + "?mode=ro", uri=True)) as con:
             row = con.execute("SELECT video_id FROM processed_videos ORDER BY rowid DESC LIMIT 1").fetchone()
         return row[0] if row else ""
     except Exception:  # noqa: BLE001
