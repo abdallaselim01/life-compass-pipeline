@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from lifecompass import logging_setup, retention
+from lifecompass import retention
 from lifecompass.logging_setup import SharedFileHandler, rotate_if_large
 
 ROOT = Path(__file__).resolve().parents[1]

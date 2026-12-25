@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from lifecompass import health, modelchain, tunables, ytdlp_update
+from lifecompass import health, modelchain, ytdlp_update
 from lifecompass.health import Issue, apply_policy
 
 HOUR = 3600.0

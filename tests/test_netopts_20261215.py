@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lifecompass import llm, modelchain, netopts, tunables
+from lifecompass import llm, netopts, tunables
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "lifecompass"
 

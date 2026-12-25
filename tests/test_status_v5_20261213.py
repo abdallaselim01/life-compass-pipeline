@@ -5,7 +5,6 @@ abnormal, red = immediate action, no meaning for neutral), a shape beside every 
 """
 import re
 
-import pytest
 
 from lifecompass import llm, status, store
 

@@ -3,7 +3,6 @@ split at it; each side of a principle is kept, a caption keeps its longest side.
 register he used."""
 import json
 
-import pytest
 
 from lifecompass import enrichment
 from lifecompass import principle_extractor

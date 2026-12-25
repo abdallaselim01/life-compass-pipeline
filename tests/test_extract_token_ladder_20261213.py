@@ -1,4 +1,4 @@
-"""The extract stage's thinking-level ladder (user order 2026-12-13, this stage only): the call runs at the model's own level (XHIGH on
+"""The extract stage's thinking-level ladder (design decision 2026-12-13, this stage only): the call runs at the model's own level (XHIGH on
 Hydrogen); a reply cut at the output-token limit (finish_reason MAX_TOKENS) is asked again at once at the same level, and when that one
 is cut too the third attempt runs at HIGH. Only a token-limit cut counts; every other failure leaves the ladder where it is.
 The real generate_json runs against a fake Gemini client, so what is checked is the level that really goes out in the request."""

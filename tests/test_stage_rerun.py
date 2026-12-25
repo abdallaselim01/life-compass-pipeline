@@ -1,5 +1,4 @@
 """A processed video is redone only from the first stage whose prompt changed; the old results are archived, not deleted."""
-import re
 import sqlite3
 
 import pytest

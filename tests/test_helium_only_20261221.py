@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from lifecompass import llm, modelchain, tunables
+from lifecompass import llm, modelchain
 
 pytestmark = pytest.mark.real_model_policy
 

@@ -292,7 +292,7 @@ _STALE_SET_MIN_AGE_SECONDS = 3600                            # a set younger tha
 
 
 def retire_stale_sets() -> list[str]:
-    """Moves (never deletes) every library set that was built for another Python than the running one to backups/ (user order 2026-12-14:
+    """Moves (never deletes) every library set that was built for another Python than the running one to backups/ (design decision 2026-12-14:
     fully automatic). Such a set is never imported (lifecompass/__init__.py ignores it, so a Python upgrade cannot break the imports): it is
     dead weight, about 130 MB each. An ACTIVE pointer that names one is cleared, so the project's own libraries are used until a fresh
     set is made. A set younger than an hour is left alone (it may be one a running update is still building). Returns the names moved."""

@@ -1,6 +1,5 @@
 """The run log must hold every detail of a run (what each model was sent and answered, each stage's input and
 output, every decision and store write) so a run can be studied later from that one file."""
-import re
 from types import SimpleNamespace
 
 import pytest

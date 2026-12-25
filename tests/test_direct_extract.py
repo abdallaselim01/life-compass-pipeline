@@ -1,5 +1,4 @@
 """The production core: listen writes paragraphs, one prompt extracts the principles; nothing else cuts, edits or reviews."""
-import re
 from pathlib import Path
 
 import pytest

@@ -1,7 +1,6 @@
 """Quota flags, the real-call counter, and retry attempts that must not be wasted."""
 import json
 import time
-import types
 
 import pytest
 

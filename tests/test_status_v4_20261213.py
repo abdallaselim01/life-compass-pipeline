@@ -6,7 +6,6 @@
   * the page itself: a partly used quota is not an alarm (red only when no key is left), the healthy background tasks are one line, the
     model name is shown only when it is not the chain's first
 """
-import time
 from datetime import datetime
 
 import pytest

@@ -1,5 +1,5 @@
 """The status page tells a model request that was SENT and has no answer yet ("waiting for Google") from a video that is really being
-processed (user order 2026-12-11: a run showed "running" for two minutes and then turned into 503). The log lines below are copied from a
+processed (design decision 2026-12-11: a run showed "running" for two minutes and then turned into 503). The log lines below are copied from a
 real run log (logs/20261211_223724.log). No model is called."""
 import os
 import time
