@@ -109,6 +109,22 @@ def managed_packages(path: Path | None = None) -> list[str]:
     return names
 
 
+def record_pins(targets: dict, path: Path | None = None) -> bool:
+    """Writes the accepted versions back into the `name==version` lines of requirements.txt, so that a fresh install and CI test
+    what actually runs. Ranges (>=) and comments are left alone. True when the file changed."""
+    path = path or _REQUIREMENTS
+    old = path.read_bytes().decode("utf-8")
+
+    def pin(match: re.Match) -> str:
+        return match.group(1) + match.group(2) + targets.get(_normalize(match.group(1)), match.group(3))
+
+    new = re.sub(r"(?m)^([A-Za-z0-9][A-Za-z0-9._-]*)(==)([0-9][0-9.]*)", pin, old)
+    if new == old:
+        return False
+    path.write_bytes(new.encode("utf-8"))
+    return True
+
+
 def current_versions() -> dict:
     """The version of each managed library that THIS process would import (the active set first, then the machine's)."""
     found = {}
@@ -389,6 +405,10 @@ def update() -> str:
             return ""
         previous = _active_name()
         _activate(new_dir.name)
+        try:
+            record_pins(targets)
+        except OSError as e:                        # the new set is already live: a locked file must not undo it
+            file_log.warning(f"library update: requirements.txt not updated: {e}")
         state.pop("retry_after", None)
         state.update(last_update=time.time(), versions=targets, restart_pending=True, inconclusive_tries=0)
         _write_state(state)

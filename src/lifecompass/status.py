@@ -973,6 +973,8 @@ details.more{margin-top:4px}details.more>summary{cursor:pointer;color:var(--mute
 main.old>*:not(#hero):not(.foot){opacity:.45}
 .conn{display:inline-flex;align-items:center;font-size:14px;font-weight:600;border:1px solid var(--line);border-radius:14px;padding:2px 10px;margin-inline-start:10px;vertical-align:middle;color:var(--ink);background:var(--card)}
 .conn.ok{color:var(--ok);border-color:var(--ok);background:var(--okbg)}.conn.attention{color:var(--warn);border-color:var(--warn);background:var(--warnbg)}.conn.action{color:var(--bad);border-color:var(--bad);background:var(--badbg)}
+@media(max-width:600px){main{padding:10px}.flow{gap:2px}.col{min-width:0;flex:0 1 auto}.lb{width:auto;max-width:56px}
+.flow .node{width:26px!important;height:26px!important;font-size:13px}.ln{min-width:2px;margin-top:12px}.par{gap:2px;padding:4px 2px}.keys{gap:3px}.klb{overflow-wrap:anywhere}}
 </style>
 </head>
 <body><main>
@@ -1000,9 +1002,10 @@ function dur(s){
   const m=Math.floor(s/60);
   if(m<60)return plural(m,"1 minute","2 minutes","minutes","minutes");
   const h=Math.floor(m/60),r=m%60,hs=plural(h,"1 hour","2 hours","hours","hours");
+  if(h>=48){const days=Math.floor(h/24),rest=h%24,ds=plural(days,"1 day","2 days","days","days");return rest?ds+" "+plural(rest,"1 hour","2 hours","hours","hours"):ds}
   return r?hs+" "+plural(r,"1 minute","2 minutes","minutes","minutes"):hs
 }
-function ago(s){return s==null?"-":dur(s)+" ago"}
+function ago(s){return s==null?"-":s<5?"just now":dur(s)+" ago"}
 function clock(iso_){try{return new Date(iso_).toLocaleString("en-GB",{hour:"2-digit",minute:"2-digit",day:"numeric",month:"short"})}catch(e){return iso_||""}}
 function hm(ms){try{return new Date(ms).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}catch(e){return""}}
 const FLOW=[["listen"],["extract"],["domain","match","caption"],["deliver"]];
