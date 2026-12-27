@@ -18,6 +18,7 @@ answer. Where each fact comes from:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -495,7 +496,7 @@ def _background(now_ts: float, busy_ids: set) -> dict | None:
     return None
 
 
-_PAGE_STEPS = ("listen", "extract", "domain", "match", "caption", "deliver")
+_PAGE_STEPS = tuple(_STEP_KEYS)
 
 
 def _live_from_record(rec: dict, now_ts: float) -> dict:
@@ -637,6 +638,40 @@ def _chain_models() -> list:
     return models
 
 
+def _other_project(since: float) -> tuple[dict, dict, bool]:
+    """What another project sharing these keys used and closed, as {(key id, model): value}. SHARED_USAGE_LOG names its call log;
+    its cool-down file sits next to it. Display only; empty when unset. The third value is True when the log is set but cannot
+    be read, so the page says the totals are short instead of showing them as the whole."""
+    source = os.environ.get("SHARED_USAGE_LOG", "").strip()
+    if not source:
+        return {}, {}, False
+    log = Path(__file__).resolve().parents[2] / source
+    used, closed = {}, {}
+    partial = not log.parent.is_dir()
+    try:
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+                if row.get("kind") not in ("run", "net") and row.get("kid") and row["t"] >= since:
+                    slot = (row["kid"], row["model"])
+                    used[slot] = used.get(slot, 0) + 1
+            except (ValueError, KeyError):
+                continue
+    except FileNotFoundError:
+        pass   # nothing written yet
+    except (OSError, ValueError):
+        partial = True
+    try:
+        for name, until in json.loads((log.parent / "model_cooldowns.json").read_text(encoding="utf-8-sig")).items():
+            model, _, kid = name.rpartition("|")
+            closed[(kid, model)] = float(until)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        partial = True
+    return used, closed, partial
+
+
 def _quota(now_ts: float) -> dict:
     """Per key AND per model: the budget (config.toml) is counted for every model of every key, so a key is full only when every model a
     stage may use is at its budget or flagged as exhausted by Google (the 429 flag the retry logic keeps), not when the sum of its models
@@ -646,9 +681,17 @@ def _quota(now_ts: float) -> dict:
     flagged = {k: float(v) for k, v in (llm._read_exhausted_until() or {}).items() if float(v) > now_ts}
     budget = int(tunables.get("quota", "daily_request_budget"))
     chain = _chain_models()
+    other_used, other_closed, partial = _other_project(now_ts + float(llm._seconds_until_quota_reset(now_ts)) - 86400)
     rows = []
     for env_name, tag, label in keys.configured_slots():          # the label counts the keys that are set, in order (keys.py)
         per_model = {k[len(tag):]: int(v) for k, v in usage.items() if _slot_of(k) == tag}
+        kid = hashlib.sha256(os.environ.get(env_name, "").strip().encode("utf-8")).hexdigest()[:8]
+        for (other_kid, model), count in other_used.items():
+            if other_kid == kid:
+                per_model[model] = per_model.get(model, 0) + count
+        for (other_kid, model), until in other_closed.items():
+            if other_kid == kid and until > now_ts:
+                flagged[tag + model] = max(until, flagged.get(tag + model, 0))
         relevant = chain or sorted(per_model)
         counts = {m: per_model.get(m, 0) for m in relevant}
         holds = [flagged[tag + m] for m in relevant if tag + m in flagged]
@@ -660,15 +703,16 @@ def _quota(now_ts: float) -> dict:
     per_key_models = max([len(r["models"]) for r in rows] + [1])
     return {"keys": rows, "used": sum(sum(r["models"].values()) for r in rows), "budget": budget * len(rows) * per_key_models,
             "models": chain,
+            "shared": bool(os.environ.get("SHARED_USAGE_LOG", "").strip()), "partial": partial,
             "blocked_until": _minute_iso(until) if until and until > now_ts else None,
             "reset_in_seconds": int(llm._seconds_until_quota_reset(now_ts)),
             "reset_at": _minute_iso(now_ts + float(llm._seconds_until_quota_reset(now_ts)))}
 
 
-RECENT_SHOW = 3             # the "last videos" part shows this many (the user asked for 3, 2026-12-15)
 
 
-def _recent(limit: int = RECENT_SHOW) -> list:
+def _recent(limit: int | None = None) -> list:
+    limit = limit or int(tunables.get("status", "recent_show"))
     with store._connect() as conn:
         store._ensure_video_table(conn)           # the same call every store function makes first (a no-op on a database that has it)
         rows = conn.execute("SELECT video_id, title, principles_added, processed_at, model_used, ok FROM processed_videos "
@@ -1205,6 +1249,8 @@ function render(d){
       if(shut.length)qb.append(el("div","sub","stopped"+(hold?" until "+clock(hold):"")+": "+shut.map(name).join(", ")))
     }
     if((q.models||[]).length>1)kd.append(el("div","hint","Quota is counted per model on each key ("+q.models.join(", ")+")"));
+    qb.append(el("div","sub",q.shared?"estimated from the logs of both projects":"estimated from this project's log"));
+    if(q.partial)qb.append(el("div","note warn","⚠ The other project's log cannot be read: the used count shown is short"));
     qb.append(el("div","sub","quota resets in "+dur(q.reset_in_seconds)+" · at "+(q.reset_at?hm(new Date(q.reset_at).getTime()):hm(Date.now()+q.reset_in_seconds*1000))))
   }else qb.append(el("div","sub","unavailable"));
   const rc=$("recent");rc.replaceChildren();
@@ -1278,3 +1324,6 @@ setInterval(()=>{if(Date.now()-LAST_OK>7000)tick()},3000);
 </script>
 </body></html>
 """
+
+# the page's stage names come from STEPS: one list for the server and the page
+PAGE_HTML = re.sub(r"const STEPS_AR=\[.*?\];", lambda _: "const STEPS_AR=" + json.dumps([list(s) for s in STEPS], ensure_ascii=False, separators=(",", ":")) + ";", PAGE_HTML)

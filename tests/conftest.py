@@ -169,3 +169,47 @@ def _no_real_credentials(monkeypatch):
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
         monkeypatch.delenv(name, raising=False)
     yield
+
+
+def pytest_sessionfinish(session, exitstatus):
+    session.config._all_passed = exitstatus == 0
+
+
+def pytest_unconfigure(config):
+    """After a fully passing run nothing of the scratch folder is kept. Pytest removes a passed test's own folder while files in it
+    can still be open (a log handler, a database) or read-only (git objects), which Windows refuses, so the rest goes here, once
+    everything is closed. A failed run keeps its folders for debugging."""
+    import gc
+    import logging
+    import os
+    import shutil
+    import stat
+    from pathlib import Path
+
+    if not getattr(config, "_all_passed", False) or not config.option.basetemp:
+        return
+    root, base = Path(config.rootpath).resolve(), Path(config.option.basetemp).resolve()
+    if root not in base.parents or not base.is_dir():
+        return
+    logging.shutdown()
+    gc.collect()
+    for path in base.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    shutil.rmtree(base, ignore_errors=True)
+    if base.exists():
+        print(f"\ntest scratch folder could not be removed completely: {base}")
+
+
+@pytest.fixture(autouse=True)
+def _close_run_logs_left_open():
+    """A test that opens a run log and does not close it would keep its file open (and later tests writing into it)."""
+    from lifecompass import runlog
+    before = len(runlog._sinks)
+    yield
+    for sink in runlog._sinks[before:]:
+        owner = getattr(sink, "__self__", None)
+        if hasattr(owner, "close"):
+            owner.close("closed at the end of the test")
+        else:
+            runlog.clear_sink(sink)

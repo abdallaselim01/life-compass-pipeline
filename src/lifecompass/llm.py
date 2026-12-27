@@ -705,7 +705,9 @@ def _generate_with_fallback(
         except Exception as e:  # noqa: BLE001 -- any error response moves to the next model
             last_error = e
             _detail(f"ATTEMPT FAILED [{context}] model={state_key}: {type(e).__name__}: {e}")
-            _block(f"TRACEBACK [{context}] model={state_key}", traceback.format_exc())
+            expected = getattr(e, "code", None) in (429, 503)     # Google busy or out of quota: the line above says it all
+            if not expected:
+                _block(f"TRACEBACK [{context}] model={state_key}", traceback.format_exc())
             if _no_response_from_model(e):
                 _api_calls[0] -= 1       # nothing reached Google: not a real request, not a retry attempt, not the model's fault
                 _usage_add(state_key, -1)
@@ -722,7 +724,8 @@ def _generate_with_fallback(
                 modelchain.record(model_name, "fail")      # a quota limit says nothing about the model itself
             log(f"    x {context} failed on {model_name}: {e} -- moving to next model")
             file_log.warning(f"{context}: model={model_name} failed, moving to next model: {e}")
-            file_log.debug(f"{context}: full traceback for above failure on {model_name}:", exc_info=True)
+            if not expected:
+                file_log.debug(f"{context}: full traceback for above failure on {model_name}:", exc_info=True)
     if last_error is not None:
         raise last_error
     raise RuntimeError(f"{context}: no models were attempted (all already known exhausted, or empty model list)")

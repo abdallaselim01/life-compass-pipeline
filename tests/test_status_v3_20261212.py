@@ -302,7 +302,7 @@ def test_the_health_part_shows_the_plain_line_the_check_wrote(db):
 def test_the_last_videos_part_holds_only_the_latest_three(db):
     for n in range(5):
         store.mark_video_processed(f"vid{n:08d}", "u", f"فيديو {n}", 1, True, "gemini-4-hydrogen")
-    assert status.RECENT_SHOW == 3 and len(status._recent()) == 3
+    assert status.tunables.get("status", "recent_show") == 3 and len(status._recent()) == 3
 
 
 def test_the_last_videos_carry_the_failures_and_the_quality_warnings_of_the_run_that_made_them(db):

@@ -85,7 +85,7 @@ backups_days = 60.0                   # any backup older than this is moved (pro
 run_logs_days = 60.0                  # run logs logs\<date_time>.log older than this are moved (lifecompass.log and resurface.log are never touched)
 
 [snapshots]                          # automatic daily copy of the database (backups\db_daily): once a day, and only if the database changed since the last copy
-keep = 14                             # how many of the newest copies stay; older ones are moved (not deleted) to backups\retired_<date>\db_daily
+keep = 8                              # how many of the newest copies stay; older ones are moved (not deleted) to backups\retired_<date>\db_daily
 
 [retry]                              # the retry task (every minute)
 max_attempts = 500                    # real attempts per video before giving up; the daily quota governs the rate, so this is only a safety net
@@ -109,3 +109,6 @@ review_samples = 5                  # example principles the model sees for each
 
 [language]
 unclear_marker = "[غير واضح]"   # what the prompts tell the model to write for speech it cannot make out; change it together with the prompts
+
+[status]
+recent_show = 3                       # how many finished videos the status page lists

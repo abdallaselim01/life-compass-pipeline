@@ -25,6 +25,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # (default, lowest, highest) per key. The default's type (int or float) is the type of the value that comes back.
 _TABLE = {
+    "status": {
+        "recent_show": (3, 1, 20),
+    },
     "language": {},                              # text only: see _TEXT
     "resurface": {
         "standalone_image_probability": (0.15, 0.0, 1.0),
@@ -100,7 +103,7 @@ _TABLE = {
         "run_logs_days": (60.0, 1.0, 3650.0),
     },
     "snapshots": {
-        "keep": (14, 1, 3650),
+        "keep": (8, 1, 3650),
     },
     "domains": {
         "max_new_per_call": (3, 0, 20),

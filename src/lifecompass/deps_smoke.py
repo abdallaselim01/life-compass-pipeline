@@ -165,6 +165,17 @@ def _light_config(types, llm, stage: str | None = None):
     return types.GenerateContentConfig(**kwargs)
 
 
+def _open_key(chain: list, flagged: dict, now: float) -> str | None:
+    """The first key Google has not closed for any model of the chain; the first key set when every one is closed."""
+    from . import keys
+    slots = [(os.environ.get(env_name, "").strip(), tag) for env_name, tag, _label in keys.configured_slots()]
+    slots = [(value, tag) for value, tag in slots if value]
+    for value, tag in slots:
+        if not any(float(flagged.get(tag + model, 0)) > now for model in chain):
+            return value
+    return slots[0][0] if slots else None
+
+
 def live() -> int:
     """Real calls, tiny inputs. Prints `OK ...` per call and a last `VERDICT ...` line; exit code 0 pass / 1 bad / 2 inconclusive.
     Each call goes down the model chain like the pipeline's own (a model that is busy hands over to the next one), so one overloaded
@@ -172,15 +183,15 @@ def live() -> int:
     (an error that says so, or no answer within _CALL_SECONDS)."""
     from dotenv import load_dotenv
     load_dotenv(PROJECT_ROOT / ".env", override=True)
-    key = os.environ.get("GEMINI_API_KEY")
-    if not key:
-        print("no GEMINI_API_KEY\nVERDICT inconclusive")
-        return 2
     from google import genai
     from google.genai import types
     from . import llm, modelchain
-    client = genai.Client(api_key=key)
     chain = modelchain.chain()
+    key = _open_key(chain, llm._read_exhausted_until() or {}, time.time())
+    if not key:
+        print("no GEMINI_API_KEY\nVERDICT inconclusive")
+        return 2
+    client = genai.Client(api_key=key)
     transient: list[str] = []
     bad: list[str] = []
     deadline = time.time() + _BUDGET_SECONDS

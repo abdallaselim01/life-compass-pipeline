@@ -8,7 +8,7 @@ the last snapshot (an unchanged database is not copied again and again).
   backups\\db_daily\\<YYYYMMDD_HHMMSS>\\manifest.json    when it was taken, the source's modification time, the rows per table
 
 A snapshot is checked before it counts (SQLite's quick_check, same tables as the source); one that fails the check is moved to
-db_daily\\_failed, never kept as a good copy and never deleted. Only the newest [snapshots] keep (14) snapshots stay: older ones are MOVED
+db_daily\\_failed, never kept as a good copy and never deleted. Only the newest [snapshots] keep (8) snapshots stay: older ones are MOVED
 (never deleted) to backups\\retired_<date>\\db_daily. The folder name starts with "db_", so retention.py leaves the folder itself alone.
 
 Logs only; it never sends a notification. Everything stays inside the project folder.
