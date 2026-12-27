@@ -9,6 +9,14 @@ Turns the YouTube videos of a speaker into **principles**: verbatim passages in 
 
 It is a **template you adapt**. Out of the box it handles Arabic speech (the prompts, the verbatim guard and the test data deal with Arabic text on purpose); everything else is in English. To point it at your own speaker, language or schedule, start with [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md).
 
+## Highlights
+
+- **One click**: a bookmarklet sends a video to a local listener, and its principles arrive on Telegram.
+- **Verbatim by construction**: a passage is kept only if code finds it in the transcript.
+- **Ideas that come back**: single principles from the whole archive arrive at unpredictable times.
+- **Survives failures**: busy models, quota limits and timeouts go to a retry queue; several API keys rotate.
+- **Looks after itself**: libraries are updated only after they pass checks, and a live status page shows what is happening.
+
 ## How it works
 
 ```mermaid
