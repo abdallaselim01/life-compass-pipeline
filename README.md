@@ -46,6 +46,8 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 ## Status page and maintenance
 
+![Status page with made-up sample data](docs/screenshots/status.png)
+
 - The listener serves a live status page at `/status` (JSON at `/status.json`): the video in progress, the reason for any retry, quota per Gemini key, background tasks and recent results.
 - Several Gemini keys can be set (`GEMINI_API_KEY`, `GEMINI_API_KEY_BACKUP`, `GEMINI_API_KEY_3` and up); when one runs out of quota the next is used.
 - `domain_review.py` reviews the domain names the model created and merges or renames a limited number at a time.
