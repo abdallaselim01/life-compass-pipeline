@@ -71,7 +71,7 @@ life-compass-pipeline/
 
 ## Quick start
 
-1. Python 3.10+ and `pip install -r requirements.txt`.
+1. Python 3.11+ and `pip install -r requirements.txt`.
 2. Copy `.env.example` to `.env` and fill in the Gemini key and the Telegram bot token and chat id.
 3. Start the listener (`start_listener.bat`) and register the scheduled tasks (`python scripts\install_tasks.py`).
 4. Save the bookmarklet from [docs/setup.md](docs/setup.md) and press it on a video page.
