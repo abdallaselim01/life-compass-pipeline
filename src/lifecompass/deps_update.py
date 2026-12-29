@@ -125,6 +125,22 @@ def record_pins(targets: dict, path: Path | None = None) -> bool:
     return True
 
 
+def pinned_versions(path: Path | None = None) -> dict:
+    """{name: version} of the `name==version` lines of requirements.txt."""
+    text = (path or _REQUIREMENTS).read_text(encoding="utf-8")
+    return {_normalize(n): v for n, v in re.findall(r"(?m)^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9.]*)", text)}
+
+
+def pin_drift() -> str:
+    """The managed libraries in use that are OLDER than their pin (a pin raised outside this updater), "" when none."""
+    pins, late = pinned_versions(), []
+    for name, have in current_versions().items():
+        a, b = parse_version(have), parse_version(pins.get(name, ""))
+        if a and b and a < b:
+            late.append(f"{name}=={pins[name]}")
+    return ",".join(sorted(late))
+
+
 def current_versions() -> dict:
     """The version of each managed library that THIS process would import (the active set first, then the machine's)."""
     found = {}
@@ -368,12 +384,16 @@ def update() -> str:
         allow_major = tunables.get("maintenance", "deps_allow_major") > 0
         pypi_cache = state.setdefault("pypi", {})
         targets = {}
+        pins = pinned_versions() if _REQUIREMENTS.is_file() else {}
         for name, version in current.items():
             try:
                 targets[name] = pick_version(version, fetch_releases(name, pypi_cache), now, min_age, allow_major) or version
             except Exception as e:  # noqa: BLE001 -- one library's lookup failing must not stop the others
                 file_log.warning(f"{name}: could not look up releases ({type(e).__name__}: {e}); kept {version}")
                 targets[name] = version
+            pin = parse_version(pins.get(name, ""))
+            if pin and pin > (parse_version(targets[name]) or pin):
+                targets[name] = pins[name]                  # never run something older than requirements.txt says
         changes = {name: (current[name], targets[name]) for name in current if targets[name] != current[name]}
         key = ",".join(f"{name}=={version}" for name, version in sorted(targets.items()))
         if not changes or key in state.get("rejected", {}):
@@ -437,6 +457,14 @@ def maybe_update() -> str:
         file_log.warning(f"retiring stale library sets failed: {type(e).__name__}: {e}")
     state = _read_state()
     retry_due = float(state.get("retry_after", 0) or 0)
+    try:
+        drift = pin_drift()
+    except OSError:
+        drift = ""
+    if drift and state.get("drift_tried") != drift:         # tried once per distinct drift, not every hour
+        state["drift_tried"] = drift
+        _write_state(state)
+        return update()
     if time.time() - float(state.get("last_check", 0) or 0) < tunables.get("maintenance", "deps_check_days") * 86400 \
             and not (retry_due and time.time() >= retry_due):
         return ""

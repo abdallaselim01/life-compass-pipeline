@@ -32,7 +32,7 @@ import json
 import requests
 from pathlib import Path
 
-from . import tunables
+from . import gemini_link, tunables
 from .logging_setup import get_logger, redact
 
 log_file = get_logger("publisher")
@@ -97,6 +97,9 @@ def send_message(text: str, log=print) -> bool:
             # 4xx (bad token, chat not found, bad request) won't fix itself on
             # retry -- only retry on 5xx / rate-limit-shaped failures.
             if resp.status_code < 500 and resp.status_code != 429:
+                if "TOO_LONG" in str(data.get("description", "")).upper() and gemini_link.strip(text) != text:
+                    log_file.warning(f"Telegram refused the links ({data}); sending the message without them")
+                    return send_message(gemini_link.strip(text), log=log)
                 log(f"  ! Telegram send failed (non-retryable): {data}")
                 log_file.error(f"Telegram API returned non-retryable error: {data}")
                 return False
@@ -131,7 +134,7 @@ def send_message(text: str, log=print) -> bool:
     return False
 
 
-def send_photo_group(photo_paths: list[Path], caption: str = "", log=print) -> bool:
+def send_photo_group(photo_paths: list[Path], caption: str = "", log=print, sent: list | None = None) -> bool:
     """Sends a Telegram media group (album) of local image files -- the
     'Facebook-post-style' attachment the user asked for: one scrollable
     album, not a caption/link under each individual principle. Two real API
@@ -196,6 +199,8 @@ def send_photo_group(photo_paths: list[Path], caption: str = "", log=print) -> b
                 data_json = resp.json()
                 if data_json.get("ok"):
                     ok = True
+                    if sent is not None:        # (message_id, file_id) of each picture, in the order given
+                        sent.extend((m["message_id"], m["photo"][-1]["file_id"]) for m in data_json.get("result") or [])
                     log_file.info(f"sendMediaGroup OK for chunk {chunk_idx} ({len(chunk)} photos)")
                     break
                 last_error_summary = str(data_json)
@@ -226,3 +231,24 @@ def send_photo_group(photo_paths: list[Path], caption: str = "", log=print) -> b
             all_ok = False
 
     return all_ok
+
+
+def edit_caption(message_id: int, caption: str, log=print) -> bool:
+    """Replaces the caption of an album already delivered (to add its "ask Gemini" link). Best effort: the principle has arrived,
+    so a failure is only logged and nothing is sent again. Editing twice is harmless, so any network failure is retried."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    url = f"https://api.telegram.org/bot{token}/editMessageCaption"
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            data = requests.post(url, json={"chat_id": chat_id, "message_id": message_id, "caption": caption, "parse_mode": "HTML"},
+                                 timeout=15).json()
+            if data.get("ok"):
+                return True
+            log_file.error(f"editMessageCaption refused: {data}")
+            return False
+        except (requests.exceptions.RequestException, ValueError) as e:
+            log_file.warning(f"editMessageCaption attempt {attempt} failed: {e}")
+            time.sleep(_RETRY_DELAY_SECONDS)
+    log("  ! Could not add the ask-Gemini link to the album.")
+    return False

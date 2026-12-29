@@ -31,6 +31,7 @@ from .principle_extractor import TokenCutCounter
 from .runlog import block as _block, clear_sink, detail as _detail, set_sink, snapshot_lines
 from .images import process_pending_images, read_image
 from .publisher import send_message, send_photo_group
+from . import gemini_link
 from .logging_setup import get_logger
 from . import stage_fingerprints as sf
 from . import domains as domain_stage
@@ -545,14 +546,18 @@ def _store_and_publish(
 
     undelivered: dict = {"photos": [], "chunks": []}   # what Telegram could not take now (a False answer, never a fake's None)
     if added > 0:
+        file_ids: dict[str, str] = {}      # picture path -> Telegram file_id, for the ask-Gemini links
         if images:
+            sent: list = []
             _detail(f"TELEGRAM photo album: {[str(img.enhanced_path) for img in images]} caption={video_title!r}")
             try:
                 album_ok = send_photo_group(
                     [Path(img.enhanced_path) for img in images],  # DB stores this as TEXT/str -- send_photo_group needs Path objects (2026-09-26 fix)
                     caption=html.escape(video_title, quote=False),     # the caption is sent with parse_mode=HTML
                     log=rlog,
+                    sent=sent,
                 )
+                file_ids = {str(img.enhanced_path): file_id for img, (_, file_id) in zip(images, sent)}
             except Exception as e:
                 album_ok = False
                 rlog(f"x Failed to send photo album (non-fatal): {e}")
@@ -563,22 +568,28 @@ def _store_and_publish(
         header = f"<b>{html.escape(video_title, quote=False)}</b>"
         if rerun_note:
             header += "\n" + html.escape(rerun_note, quote=False)
-        items_text = [
-            f"{i}. {html.escape(item.principle, quote=False)}"
+        asks = {
+            str(i): gemini_link.spec(item.principle, gemini_link.video_link(url, video_id),
+                                     [str(images[j].enhanced_path) for j in image_matches.get(i - 1, []) if j < len(images)])
             for i, item in enumerate(items, 1)
-        ]
+        }
 
         TELEGRAM_LIMIT = 4000
         chunks: list[str] = []
-        current = header
-        for item_text in items_text:
-            candidate = current + "\n\n" + item_text
-            if len(candidate) > TELEGRAM_LIMIT:
+        current, length, links = header, len(header), 0      # length: what is seen; links: what the URLs take
+        for i, item in enumerate(items, 1):
+            item_text = f"{i}. {html.escape(item.principle, quote=False)}"
+            item_length = len(item_text) + gemini_link.VISIBLE_LENGTH + 2
+            item_links = gemini_link.cost(asks[str(i)])
+            if length + item_length > TELEGRAM_LIMIT or (links and links + item_links > gemini_link.URL_BUDGET):
                 chunks.append(current)
-                current = item_text
+                current, length, links = item_text + gemini_link.mark(i), item_length, item_links
             else:
-                current = candidate
+                current += "\n\n" + item_text + gemini_link.mark(i)
+                length, links = length + item_length, links + item_links
         chunks.append(current)
+        if not undelivered["photos"]:        # the file_ids are known: the links can be written now
+            chunks = [gemini_link.render(chunk, asks, file_ids) for chunk in chunks]
 
         for k, chunk in enumerate(chunks, 1):
             if undelivered["photos"] or undelivered["chunks"]:   # the album (the principles never go out without their pictures,
@@ -590,6 +601,8 @@ def _store_and_publish(
             if send_message(chunk, log=rlog) is False:
                 undelivered["chunks"].append(chunk)
 
+    if undelivered["photos"]:
+        undelivered["asks"] = asks           # rendered by retry_pending once the album has been sent
     if undelivered["photos"] or undelivered["chunks"]:
         queue_delivery(video_id, url, video_title, undelivered, model_used, rlog)
 
@@ -657,7 +670,10 @@ def parse_delivery_payload(items_json: str) -> dict:
     data = json.loads(items_json)
     if not isinstance(data, dict):
         data = {}
-    return {"photos": [str(x) for x in data.get("photos", [])], "chunks": [str(x) for x in data.get("chunks", [])]}
+    out = {"photos": [str(x) for x in data.get("photos", [])], "chunks": [str(x) for x in data.get("chunks", [])]}
+    if data.get("asks"):                     # ask-Gemini links still to be written into the chunks (gemini_link.py)
+        out["asks"] = data["asks"]
+    return out
 
 
 def parse_supplementary_payload(items_json: str) -> dict:

@@ -191,7 +191,7 @@ def test_the_album_goes_first_and_only_once(retry, monkeypatch, tmp_path):
     photo.write_bytes(b"png")
     pipeline.queue_delivery("vid", "u", "عنوان", {"photos": [str(photo)], "chunks": ["a"]}, "m", lambda line: None)
     order = []
-    monkeypatch.setattr(retry, "send_photo_group", lambda paths, caption="", log=print: order.append("album") or True)
+    monkeypatch.setattr(retry, "send_photo_group", lambda paths, caption="", log=print, **k: order.append("album") or True)
 
     def failing(text, log=print):
         order.append(text)

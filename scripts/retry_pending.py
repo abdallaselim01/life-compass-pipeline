@@ -38,7 +38,7 @@ from lifecompass.pipeline import refresh_stale_domains, stale_domain_videos, quo
 from lifecompass.audio import video_info
 from lifecompass.llm import reset_exhausted_models, api_calls_made
 from lifecompass.publisher import send_message, send_photo_group
-from lifecompass import heartbeat
+from lifecompass import gemini_link, heartbeat
 
 def _h(value) -> str:
     """Text for a Telegram message sent with parse_mode=HTML (a title or an error text may hold < > &)."""
@@ -168,18 +168,24 @@ def _retry_delivery(p) -> None:
 
     photos = [x for x in payload["photos"] if Path(x).exists()]   # a picture whose file is gone cannot be sent
     chunks = list(payload["chunks"])
+    asks = payload.get("asks", {})         # only there while the album is still to be sent
 
     def keep() -> None:
-        store.save_pending_retry(p.video_id, p.url, p.title, DELIVER_STAGE, json.dumps({"photos": photos, "chunks": chunks}, ensure_ascii=False),
+        store.save_pending_retry(p.video_id, p.url, p.title, DELIVER_STAGE, json.dumps({"photos": photos, "chunks": chunks, **({"asks": asks} if asks else {})}, ensure_ascii=False),
                                  p.model_used, "telegram could not be reached")
         print(f"[PENDING] {len(chunks)} message(s){' and the album' if photos else ''} still waiting for Telegram: {p.title}")
 
     try:
+        sent: list = []
         if photos:
-            if send_photo_group([Path(x) for x in photos], caption=_h(p.title), log=print) is False:
+            if send_photo_group([Path(x) for x in photos], caption=_h(p.title), log=print, sent=sent) is False:
                 keep()
                 return
-            photos = []
+        if asks:
+            file_ids = dict(zip(photos, (file_id for _, file_id in sent)))
+            chunks = [gemini_link.render(c, asks, file_ids) for c in chunks]
+            asks = {}
+        photos = []
         while chunks:
             if send_message(chunks[0], log=print) is False:
                 keep()

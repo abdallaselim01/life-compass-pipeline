@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lifecompass import gemini_link
 from lifecompass import audio as audio_mod
 from lifecompass import llm, pipeline, publisher, resurface, store
 from lifecompass.principle_extractor import ExtractedPrinciple, ExtractionResult
@@ -134,10 +135,10 @@ def test_a_picture_whose_file_is_gone_does_not_hold_the_principle_back(resurfaci
     _pictures(monkeypatch, tmp_path / "gone.png")
     monkeypatch.setattr(resurface, "send_photo_group", lambda *a, **k: pytest.fail("there is no picture file to send"))
     resurface.run_random_resurface()
-    assert resurfacing.sent == ["<b>مبدأ</b>"] and resurfacing.shown == [7]
+    assert [gemini_link.strip(t) for t in resurfacing.sent] == ["<b>مبدأ</b>"] and resurfacing.shown == [7]
 
 
 def test_a_principle_with_no_pictures_is_sent_as_text(resurfacing, monkeypatch):
     _pictures(monkeypatch)
     resurface.run_random_resurface()
-    assert resurfacing.sent == ["<b>مبدأ</b>"] and resurfacing.shown == [7]
+    assert [gemini_link.strip(t) for t in resurfacing.sent] == ["<b>مبدأ</b>"] and resurfacing.shown == [7]

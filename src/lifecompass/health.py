@@ -455,7 +455,8 @@ def run(send: Callable[[str], bool] | None = None, now: float | None = None) -> 
     except Exception as e:  # noqa: BLE001
         file_log.warning(f"yt-dlp maintenance did not run: {type(e).__name__}: {e}")
     try:
-        from . import deps_update
+        from . import deps_update, runtime_update
+        runtime_update.maybe_update()
         deps_update.maybe_update()
         deps_update.restart_if_pending()
     except Exception as e:  # noqa: BLE001

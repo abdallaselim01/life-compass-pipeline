@@ -59,6 +59,8 @@ def _isolated_maintenance(tmp_path, monkeypatch):
     monkeypatch.setattr(deps_update, "_STATE_PATH", tmp_path / "deps_state.json")
     monkeypatch.setattr(deps_update, "maybe_update", lambda: "")
     monkeypatch.setattr(deps_update, "restart_if_pending", lambda: "")
+    from lifecompass import runtime_update       # no real uv and no change to .venv from any test of the health run
+    monkeypatch.setattr(runtime_update, "maybe_update", lambda: "")
     yield
 
 

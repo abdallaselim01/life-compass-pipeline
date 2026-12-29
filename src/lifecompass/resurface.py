@@ -25,8 +25,8 @@ if sys.stdout and sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8"
 
 from dotenv import load_dotenv
 
-from . import store, tunables
-from .publisher import TELEGRAM_CAPTION_LIMIT, send_message, send_photo_group
+from . import gemini_link, store, tunables
+from .publisher import TELEGRAM_CAPTION_LIMIT, edit_caption, send_message, send_photo_group
 from .logging_setup import get_logger
 
 file_log = get_logger("resurface")
@@ -76,16 +76,26 @@ def _format_message(p: store.Principle) -> str:
     return f"<b>{html.escape(p.principle, quote=False)}</b>"
 
 
-def _send_pictures_with_text(paths: list[Path], text_html: str, visible_text: str) -> bool:
+def _send_pictures_with_text(paths: list[Path], text_html: str, visible_text: str, ask: dict | None = None) -> bool:
     """Pictures with their text. One message with the text as the caption, as always, and only a text longer than Telegram's caption
     limit (design decision 2026-11-24) goes as the album first and the text right after it as its own message: a caption over the limit
     is refused by Telegram for good, and a principle refused for good is never marked as shown, so it would stay first in the queue
     and keep every other principle from ever being sent. True only when everything was sent."""
-    if len(visible_text) <= TELEGRAM_CAPTION_LIMIT:
-        return bool(send_photo_group(paths, caption=text_html, log=_log))
+    if len(visible_text) + (gemini_link.VISIBLE_LENGTH if ask else 0) <= TELEGRAM_CAPTION_LIMIT:
+        sent: list = []
+        if not send_photo_group(paths, caption=text_html, log=_log, sent=sent):
+            return False
+        if ask and sent:                       # the link needs the file_ids, which exist only after the upload
+            line = gemini_link.anchor(ask, dict(zip(ask["p"], (file_id for _, file_id in sent))))
+            if line:
+                edit_caption(sent[0][0], text_html + line, log=_log)
+        return True
     file_log.info(f"text of {len(visible_text)} characters is over the caption limit ({TELEGRAM_CAPTION_LIMIT}): album first, text after it")
-    if not send_photo_group(paths, caption="", log=_log):
+    sent = []
+    if not send_photo_group(paths, caption="", log=_log, sent=sent):
         return False
+    if ask:
+        text_html += gemini_link.anchor(ask, dict(zip(ask["p"], (file_id for _, file_id in sent))))
     return bool(send_message(text_html, log=_log))
 
 
@@ -163,14 +173,15 @@ def run_random_resurface() -> None:
     # sent and does not count: a principle left with no picture file goes out
     # as text.
     images = [img for img in (store.get_images_for_principle(p.id) if p.id else []) if Path(img.enhanced_path).exists()]
+    ask = gemini_link.spec(p.principle, gemini_link.video_link(getattr(p, "video_url", ""), getattr(p, "video_id", "")), [str(img.enhanced_path) for img in images])
     if images:
         try:
-            ok = _send_pictures_with_text([Path(img.enhanced_path) for img in images], _format_message(p), p.principle)
+            ok = _send_pictures_with_text([Path(img.enhanced_path) for img in images], _format_message(p), p.principle, ask)
         except Exception:
             ok = False
             file_log.exception(f"send_photo_group failed for principle id={p.id} (non-fatal)")
     else:
-        ok = send_message(_format_message(p), log=_log)
+        ok = send_message(_format_message(p) + gemini_link.anchor(ask, {}), log=_log)
     if ok:
         store.mark_shown([p.id])
         _log(f"Sent principle #{p.id} ({total} total in store).")

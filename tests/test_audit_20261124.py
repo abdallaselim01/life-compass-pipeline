@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lifecompass import gemini_link
 from lifecompass import liveness, llm, pipeline, publisher, resurface, tunables
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -29,7 +30,7 @@ def resurfacing(tmp_path, monkeypatch):
     monkeypatch.setattr(resurface.store, "count_all", lambda: 1)
     monkeypatch.setattr(resurface.store, "mark_shown", lambda ids: shown.extend(ids))
     monkeypatch.setattr(resurface, "send_message", lambda text, log=print: sent.append(text) or True)
-    monkeypatch.setattr(resurface, "send_photo_group", lambda paths, caption="", log=print: albums.append(caption) or True)
+    monkeypatch.setattr(resurface, "send_photo_group", lambda paths, caption="", log=print, **k: albums.append(caption) or True)
     picture = tmp_path / "a.png"
     picture.write_bytes(PNG)
     monkeypatch.setattr(resurface.store, "get_images_for_principle", lambda pid: [SimpleNamespace(enhanced_path=str(picture))])
@@ -58,9 +59,9 @@ def test_a_principle_within_the_caption_limit_stays_one_message_with_its_caption
 
 def test_the_limit_is_telegrams_own_and_the_boundary_is_inclusive(resurfacing):
     assert publisher.TELEGRAM_CAPTION_LIMIT == 1024
-    resurfacing.monkeypatch.setattr(resurface.store, "pick_for_resurfacing", lambda n: [_principle("ا" * 1024)])
+    resurfacing.monkeypatch.setattr(resurface.store, "pick_for_resurfacing", lambda n: [_principle("a" * (1024 - gemini_link.VISIBLE_LENGTH))])
     resurface.run_random_resurface()
-    assert len(resurfacing.albums) == 1 and resurfacing.sent == []                     # exactly the limit still fits as a caption
+    assert len(resurfacing.albums) == 1 and resurfacing.sent == []                     # exactly the limit, link line included, still fits
 
 
 def test_a_long_principle_whose_album_fails_sends_no_text_and_is_not_marked_shown(resurfacing):

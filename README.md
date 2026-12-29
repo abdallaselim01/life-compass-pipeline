@@ -96,6 +96,13 @@ python -m pytest tests -q -p no:cacheprovider
 
 The tests need no network and no ffmpeg. Read-only checks of a live database: `python scripts/verify_principles_literal.py` and `python scripts/audit_db.py`.
 
+## Security and privacy
+
+- Secrets (Gemini keys, the Telegram token and chat id) live only in `.env`, which git ignores.
+- The listener binds to this machine only and refuses a foreign Host, Origin or Referer (`listener.py`).
+- The database, logs and backups stay in the project folder and are not tracked. Audio and images are sent to Google's Gemini API to be processed, and the results are sent to your Telegram chat.
+- `.venv` is pinned to one Python patch release and moves only after the tests and live calls pass on the newer one.
+
 ## Known limits
 
 - It must run on your own machine (a residential IP): YouTube blocks scraping from datacenter addresses.

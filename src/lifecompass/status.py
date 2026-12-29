@@ -298,7 +298,8 @@ def _steps(stage: str, payload: dict, current: str | None) -> list:
 
 # ---------------------------------------------------------------- the attempt history (from the run logs, read only)
 RUN_KINDS = {"ok": "success", "partial": "finished partially (retrying)", "busy": "Google busy (503)", "thinking": "over-thinking (MAX_TOKENS)",
-             "net": "network or timeout", "youtube": "YouTube sign-in", "quota": "quota", "other": "other cause", "running": "running now"}
+             "net": "network or timeout", "youtube": "YouTube sign-in", "quota": "quota", "other": "other cause", "running": "running now",
+             "stopped": "stopped before finishing"}
 _KIND_OF_REASON = {"google_busy": "busy", "model_empty": "thinking", "network": "net", "timeout": "net", "youtube": "youtube",
                    "quota": "quota"}
 _RUN_CACHE: dict = {}          # log path -> ((mtime, size), info): a finished log never changes, so it is read once, not every 5 seconds
@@ -336,6 +337,8 @@ def _run_info(path: Path) -> dict | None:
     info = {"start": start, "mtime": st.st_mtime, "seconds": float(fin.group(2)) if fin and fin.group(2) else None,
             "finished": bool(fin), "ids": ids, "kind": kind, "warnings": warnings, "path": path,
             "produced": bool(fin and fin.group(1).startswith("ok (added"))}
+    if not fin and (_attempts_of(info, False) or [{}])[-1].get("kind") == "ok":
+        info["kind"] = "stopped"          # stopped midway after a request that succeeded: not a fault, and it breaks a row of faults
     _RUN_CACHE[str(path)] = (sig, info)
     return info
 
@@ -536,7 +539,7 @@ def _repeat(history: dict) -> dict | None:
         k = r.get("kind")
         if k in ("gap", "running"):
             continue
-        if k in ("ok", "partial") or (kind is not None and k != kind):
+        if k in ("ok", "partial", "stopped") or (kind is not None and k != kind):
             break
         kind = k
         n += 1
